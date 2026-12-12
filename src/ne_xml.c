@@ -217,7 +217,10 @@ static void decl_handler(void *userdata,
 
 int ne_xml_currentline(ne_xml_parser *p) 
 {
-#ifdef HAVE_EXPAT
+#ifdef HAVE_XML_GETCURRENTLINENUMBER64
+    /* XML_GetCurrentLineNumber is deprecated since expat 2.9.0. */
+    return (int)XML_GetCurrentLineNumber64(p->parser);
+#elif defined(HAVE_EXPAT)
     return XML_GetCurrentLineNumber(p->parser);
 #else
     return p->parser->input->line;
@@ -635,8 +638,8 @@ int ne_xml_parse(ne_xml_parser *p, const char *block, size_t len)
     NE_DEBUG(NE_DBG_XMLPARSE, "XML: XML_Parse returned %d\n", ret);
     if (ret == 0 && p->failure == 0) {
 	ne_snprintf(p->error, ERR_SIZE,
-		    "XML parse error at line %" NE_FMT_XML_SIZE ": %s", 
-		    XML_GetCurrentLineNumber(p->parser),
+		    "XML parse error at line %d: %s",
+		    ne_xml_currentline(p),
 		    XML_ErrorString(XML_GetErrorCode(p->parser)));
 	p->failure = 1;
         NE_DEBUG(NE_DBG_XMLPARSE, "XML: Parse error: %s\n", p->error);

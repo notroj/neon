@@ -39,6 +39,9 @@ AC_CHECK_HEADER(expat.h,
       [NEON_FORMAT(XML_Size, [#include <expat.h>])],
       [AC_DEFINE_UNQUOTED([NE_FMT_XML_SIZE], ["d"])],
       [#include <expat.h>])
+    AC_CHECK_LIB(expat, XML_GetCurrentLineNumber64,
+      [AC_DEFINE(HAVE_XML_GETCURRENTLINENUMBER64, 1,
+         [Define if expat has XML_GetCurrentLineNumber64])])
   ], [$1])], [$1])
 ])
 
