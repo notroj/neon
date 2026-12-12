@@ -37,3 +37,18 @@ jobs:
       - run: cp SECURITY.md /tmp/SECURITY.md.committed
       - run: rm -f SECURITY.md && make SECURITY.md
       - run: diff -u /tmp/SECURITY.md.committed SECURITY.md
+      # Out-of-tree (VPATH) install, first using the docs generated in
+      # the source tree above, as shipped in a release tarball, then
+      # using docs generated in the build tree.  NLS is disabled since
+      # the .gmo catalogs are only present in a release tarball.
+      - run: make distclean
+      - run: mkdir /tmp/build && cd /tmp/build &&
+             $GITHUB_WORKSPACE/configure --with-ssl=openssl --with-expat --disable-nls
+      - run: make -C /tmp/build -j`nproc` install DESTDIR=/tmp/inst-srcdocs
+      - run: make -C /tmp/build docs
+      - run: make -C /tmp/build -j`nproc` install DESTDIR=/tmp/inst-builddocs
+      - run: for d in /tmp/inst-srcdocs /tmp/inst-builddocs; do
+               test -f $d/usr/local/share/man/man3/ne_session_create.3 &&
+               test -f $d/usr/local/share/man/man1/neon-config.1 &&
+               test -f $d/usr/local/share/doc/neon-*/html/index.html || exit 1;
+             done
