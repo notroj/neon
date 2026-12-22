@@ -54,9 +54,10 @@ of the server
 values present
 
 3. otherwise, the `host` parameter is treated as a DNS hostname, and is
-compared with any `dNSName` subjectAltName values if present; if none match the
-hostname is compared with the most specific `commonName` attribute in the
-Subject name.
+compared with any `dNSName` subjectAltName values present; only if there are
+none, the hostname is compared with the `commonName` attribute in the Subject
+name (except when using OpenSSL 4.1 or later, where only subjectAltName values
+are used).
 
 In the case where a server certificate is presented that does not match the
 expected identity (or is otherwise not trusted), neon will fail the handshake

@@ -67,6 +67,9 @@ static ne_ssl_client_cert *def_cli_cert;
 
 static char *nul_cn_fn;
 
+static int fail_ssl_request(char *cert, char *cacert, const char *host,
+                            const char *msg, int failures);
+
 static int check_dname(const ne_ssl_dname *dn, const char *expected,
                        const char *which);
 
@@ -514,11 +517,21 @@ static int fail_not_ssl(void)
     return destroy_and_wait(sess);
 }
 
+/* Test a cert with no dNSName, for which the commonName matches the
+ * hostname. */
+static int match_commonName(char *cert, const char *hostname)
+{
+#ifdef TEST_NO_CN_MATCH
+    return fail_ssl_request(cert, CA_CERT, hostname,
+                            "commonName match", NE_SSL_IDMISMATCH);
+#else
+    return accept_signed_cert_for_hostname(cert, hostname);
+#endif
+}
+
 static int wildcard_match(void)
 {
-    struct ssl_server_args args = {"wildcard.cert", 0};
-
-    return make_ssl_request(&args, CA_CERT, "bar.example.com", NULL, NULL);
+    return match_commonName("wildcard.cert", "bar.example.com");
 }
 
 static int wildcard_match_altname(void)
@@ -556,7 +569,7 @@ static int two_subject_altname2(void)
  * ignored, and the commonName is used instead. */
 static int notdns_altname(void)
 {
-    return accept_signed_cert("altname4.cert");
+    return match_commonName("altname4.cert", "localhost");
 }
 
 static int ipaddr_altname(void)
@@ -567,14 +580,14 @@ static int ipaddr_altname(void)
 /* test that the *most specific* commonName attribute is used. */
 static int multi_commonName(void)
 {
-    return accept_signed_cert("twocn.cert");
+    return match_commonName("twocn.cert", "localhost");
 }
 
 /* regression test for neon <= 0.23.4 where if commonName was the first
  * RDN in the subject DN, it was ignored. */
 static int commonName_first(void)
 {
-    return accept_signed_cert("cnfirst.cert");
+    return match_commonName("cnfirst.cert", "localhost");
 }
 
 static int check_dname(const ne_ssl_dname *dn, const char *expected,
@@ -724,6 +737,43 @@ static int cache_verify(void)
 
     ONV(count != 1,
 	("verify callback result not cached: called %d times", count));
+
+    ne_session_destroy(sess);
+
+    return OK;
+}
+
+/* Verify callback which only accepts the cert the second time. */
+static int second_vfy(void *userdata, int failures,
+                      const ne_ssl_certificate *c)
+{
+    int *count = userdata;
+    return ++(*count) != 2;
+}
+
+/* Checks that the verify callback is called for each connection up to
+ * the first for which the cert is accepted. */
+static int cache_verify_second(void)
+{
+    ne_session *sess;
+    int count = 0;
+    struct ssl_server_args args = {SERVER_CERT, 0};
+
+    CALL(multi_ssl_session(3, &sess, &args));
+
+    /* As for session_cache. */
+    ne_ssl_set_protovers(sess, NE_SSL_PROTO_UNSPEC,
+                         NE_SSL_PROTO_TLS_1_2);
+
+    ne_ssl_set_verify(sess, second_vfy, &count);
+
+    ONN("first request did not fail",
+        any_request(sess, "/foo-alpha") != NE_ERROR);
+    ONREQ(any_request(sess, "/foo-beta"));
+    ONREQ(any_request(sess, "/foo-gamma"));
+
+    ONV(count != 2,
+        ("verify callback called %d times, expected 2", count));
 
     ne_session_destroy(sess);
 
@@ -944,6 +994,13 @@ static int fail_wildcard(void)
 {
     return fail_ssl_request("altname9.cert", CA_CERT, "localhost",
                             "subjaltname not honored", NE_SSL_IDMISMATCH);
+}
+
+/* A hostname with a leading dot must not match any subdomain. */
+static int fail_leading_dot(void)
+{
+    return fail_ssl_request("altname3.cert", CA_CERT, ".example.com",
+                            "leading dot in hostname", NE_SSL_IDMISMATCH);
 }
 
 static int fail_wildcard_ip(void)
@@ -2330,6 +2387,7 @@ ne_test tests[] = {
 
     T(no_verify),
     T(cache_verify),
+    T(cache_verify_second),
     T(wildcard_match),
     T(wildcard_match_altname),
     T(caseless_match),
@@ -2353,6 +2411,7 @@ ne_test tests[] = {
     T(fail_bad_ipaltname),
     T(fail_wildcard),
     T(fail_wildcard_ip),
+    T(fail_leading_dot),
     T(fail_ca_notyetvalid),
     T(fail_ca_expired),
 

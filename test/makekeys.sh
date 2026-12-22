@@ -121,7 +121,7 @@ csr_fields "Bad Hostname Department" nohost.example.com | \
 ${REQ} -new -key server.key -out wrongcn.csr
 
 csr_fields "Self-Signed" | \
-${MKCERT} -key server.key -out ssigned.pem
+${MKCERT} -extensions ssignedExt -key server.key -out ssigned.pem
 
 # default => T61String
 csr_fields "$(printf 'H%bllo World\n' '\0350')" localhost |
@@ -190,18 +190,21 @@ First OU Dept" | ${REQ} -new -key server.key -out twoou.csr
 
 ### don't put ${REQ} invocations after here
 
-for f in server client clientdsa enclient twocn caseless cnfirst \
+for f in client clientdsa enclient twocn cnfirst \
     t61subj bmpsubj utf8subj \
     missingcn justmail twoou wildcard wildip wrongcn; do
   ${CA} -days 900 -in ${f}.csr -out ${f}.cert
 done
 
+${CA} -extensions serverExt -days 900 -in server.csr -out server.cert
+${CA} -extensions caselessExt -days 900 -in caseless.csr -out caseless.cert
+
 cat client.key client.cert > clientp.pem
 cat enclient.key enclient.cert > enclient.pem
 
-${CA} -startdate `asn1date "2 days ago"` -enddate `asn1date "yesterday"` -in expired.csr -out expired.cert
+${CA} -extensions serverExt -startdate `asn1date "2 days ago"` -enddate `asn1date "yesterday"` -in expired.csr -out expired.cert
 
-${CA} -startdate `asn1date "tomorrow"` -enddate `asn1date "2 days"` -in notyet.csr -out notyet.cert
+${CA} -extensions serverExt -startdate `asn1date "tomorrow"` -enddate `asn1date "2 days"` -in notyet.csr -out notyet.cert
 
 for n in 1 2 3 4 5 6 9; do
  ${CA} -extensions altExt${n} -days 900 \
@@ -209,16 +212,16 @@ for n in 1 2 3 4 5 6 9; do
 done
 
 # Sign this CSR using the intermediary CA
-CADIR=./ca2 ${CA} -days 900 -in server.csr -out ca2server.cert
+CADIR=./ca2 ${CA} -extensions serverExt -days 900 -in server.csr -out ca2server.cert
 # And create a file with the concatenation of both EE and intermediary
 # cert.
 cat ca2server.cert ca2/cert.pem > ca2server.pem
  
 # sign with expired CA
-CADIR=./ca1 ${CA} -days 3 -in server.csr -out ca1server.cert
+CADIR=./ca1 ${CA} -extensions serverExt -days 3 -in server.csr -out ca1server.cert
 
 # sign with not yet valid CA
-CADIR=./ca3 ${CA} -days 3 -in server.csr -out ca3server.cert
+CADIR=./ca3 ${CA} -extensions serverExt -days 3 -in server.csr -out ca3server.cert
 
 MKPKCS12="${OPENSSL} pkcs12 -export -passout stdin -in client.cert -inkey client.key"
 

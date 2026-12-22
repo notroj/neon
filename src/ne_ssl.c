@@ -37,6 +37,7 @@
 #include "ne_privssl.h"
 
 #ifdef NE_HAVE_SSL
+#ifdef HAVE_GNUTLS
 /* This doesn't actually implement complete RFC 2818 logic; omits
  * "f*.example.com" support for simplicity. */
 int ne__ssl_match_hostname(const char *cn, size_t cnlen, const char *hostname)
@@ -59,6 +60,7 @@ int ne__ssl_match_hostname(const char *cn, size_t cnlen, const char *hostname)
 
     return cnlen == strlen(hostname) && !ne_strcasecmp(cn, hostname);
 }
+#endif /* HAVE_GNUTLS */
 
 void ne_ssl_context_set_ccprovide(ne_ssl_context *ctx,
                                   ne_ssl_ccprovide_fn provider, void *userdata)

@@ -1063,6 +1063,11 @@ yes|openssl)
    AC_CHECK_HEADERS(openssl/ssl.h openssl/opensslv.h,,
    [AC_MSG_ERROR([OpenSSL headers not found, cannot enable SSL support])])
 
+   NE_CHECK_OPENSSLVER(ne_cv_lib_ssl102, 1.0.2, 0x10002000L)
+   if test "$ne_cv_lib_ssl102" != "yes"; then
+      AC_MSG_ERROR([OpenSSL 1.0.2 or later is required])
+   fi
+
    NE_CHECK_OPENSSLVER(ne_cv_lib_ssl097, 0.9.7, 0x00907000L)
    NE_CHECK_OPENSSLVER(ne_cv_lib_ssl110, 1.1.0, 0x10100000L)
    NE_CHECK_FUNCS(SSL_CIPHER_standard_name ASN1_TIME_to_tm)
