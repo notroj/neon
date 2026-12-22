@@ -291,6 +291,15 @@ static int children(void)
     ON(ne_path_childof("/a%27b/", "/a'b/") != 0);
     ON(ne_path_childof("/a'b/", "/a%27b/") != 0);
     ON(ne_path_childof("/a/", "/a%2Fb") != 0);
+    ON(ne_path_childof("/", "/a") == 0);
+    ON(ne_path_childof("/a/b", "/a/b/c/d") == 0);
+    ON(ne_path_childof("/A", "/a/b") != 0);
+    /* The parent must match complete path segments. */
+    ON(ne_path_childof("/a", "/ab") != 0);
+    ON(ne_path_childof("/a", "/ab/c") != 0);
+    ON(ne_path_childof("/a/b", "/a/bc/") != 0);
+    ON(ne_path_childof("/a", "/a%2Fb") != 0);
+    ON(ne_path_childof("/a", "/a%27b") != 0);
     return OK;
 }
 

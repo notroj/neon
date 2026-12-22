@@ -857,6 +857,11 @@ int ne_path_childof(const char *parent, const char *child)
     if (plen >= strlen(root)) {
         ret = 0;
     }
+    else if (!ne_path_has_trailing_slash(np) && root[plen] != '/') {
+        /* The parent ends within a path segment of the child, for
+         * example "/a" and "/ab". */
+        ret = 0;
+    }
     else {
         /* root is the first of child, equal to length of parent */
         root[plen] = '\0';
