@@ -891,15 +891,27 @@ ne_ssl_client_cert *ne_ssl_clicert_read(const char *filename)
 
 #ifdef HAVE_OPENSSL111
 
+/* Userdata for ui_reader. */
+struct ui_args {
+    const char *password; /* password, or NULL if none available */
+    int asked; /* set to non-zero if a password was requested */
+};
+
 static int ui_reader(UI *ui, UI_STRING *uis)
 {
-    const char *password = UI_get0_user_data(ui);
+    struct ui_args *args = UI_get0_user_data(ui);
     enum UI_string_types uit = UI_get_string_type(uis);
     int ret = 0;
 
     if (uit != UIT_PROMPT) return -1;
 
-    if (UI_set_result(ui, uis, password) != 0) {
+    args->asked = 1;
+
+    /* If no password is available, supply an empty one rather than
+     * failing here, since on failure the pkcs11 provider falls back to
+     * prompting on the terminal. It treats an empty PIN as "cancel",
+     * so does not use up a login attempt. */
+    if (UI_set_result(ui, uis, args->password ? args->password : "") != 0) {
         unsigned long err = ERR_get_error();
         NE_DEBUG(NE_DBG_SSL, "pk11: Result set failed: %s.\n",
                  ERR_reason_error_string(err));
@@ -920,23 +932,23 @@ static int store_iterate(ne_ssl_client_cert *cc, const char *password)
     EVP_PKEY *pkey = NULL;
     OSSL_STORE_CTX *store;
     UI_METHOD *ui;
+    struct ui_args args = {password, 0};
 
-    if (password) {
-        ui = UI_create_method("neon");
-        UI_method_set_reader(ui, ui_reader);
-    }
-    else {
-        ui = NULL;
-    }
+    /* Always use a UI method, even without a password: otherwise
+     * OpenSSL may prompt for one on the terminal. */
+    ui = UI_create_method("neon");
+    UI_method_set_reader(ui, ui_reader);
 
     /* Clear any existing cert data to ensure each iteration fetches a
      * matching cert/key pair. */
     free_cert(&cc->cert);
+    memset(&cc->cert, 0, sizeof cc->cert);
 
     NE_DEBUG(NE_DBG_SSL, "ssl: Opening store for %s...\n", cc->uri);
-    store = OSSL_STORE_open(cc->uri, ui, (char *)password, NULL, NULL);
+    store = OSSL_STORE_open(cc->uri, ui, &args, NULL, NULL);
     if (!store) {
         NE_DEBUG(NE_DBG_SSL, "ssl: Failed to open store.\n");
+        UI_destroy_method(ui);
         return ENODEV;
     }
 
@@ -977,11 +989,20 @@ static int store_iterate(ne_ssl_client_cert *cc, const char *password)
 
     OSSL_STORE_close(store);
     NE_DEBUG(NE_DBG_SSL, "ssl: End of store.\n");
-    if (ui) UI_destroy_method(ui);
+    UI_destroy_method(ui);
 
     if (!cert) {
         if (pkey) EVP_PKEY_free(pkey);
-        return ENOENT;
+
+        /* If a password was needed - e.g. to log in to a PKCS#11
+         * token - it is either missing, so set up for future
+         * decryption, or wrong. */
+        if (args.asked && !password) {
+            cc->decrypt = store_iterate;
+            return 0;
+        }
+
+        return args.asked ? EACCES : ENOENT;
     }
 
     /* Fail early if both a cert&pkey are found but don't match. */
