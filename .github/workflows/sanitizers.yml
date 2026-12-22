@@ -1,14 +1,10 @@
 name: Sanitizers
 
 on:
+  workflow_dispatch:
   push:
-    branches:
-    - master
-    - '*.x'
-    paths-ignore:
-    - 'doc/**'
-    - NEWS
-    - '**/*.md'
+    tags:
+    - '[0-9]*'
   pull_request:
     branches:
     - master
