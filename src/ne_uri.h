@@ -65,7 +65,8 @@ char *ne_path_parent(const char *path)
     ne_attribute((nonnull));
 
 /* Returns strcmp-like value giving comparison between p1 and p2,
- * ignoring trailing-slashes.  Percent-encoding is ignored for any
+ * ignoring trailing-slashes.  The comparison is case-sensitive.
+ * Percent-encoding is ignored for any
  * character which can be used unencoded within a path segment, so
  * "/a%27b" matches "/a'b", but "/a%2Fb" does not match "/a/b". */
 int ne_path_compare(const char *p1, const char *p2)

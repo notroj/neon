@@ -15,6 +15,7 @@ Changes in release 0.38.0:
  - fix memory leak with libxml2 parsing XML containing entity declarations
  - fix ne_ssl_clicert_fromuri() with OpenSSL prompting on the terminal
    for a PKCS#11 token PIN, and failing if one was required
+ - ne_path_compare(), ne_path_childof() are now case-sensitive
 
 Changes in release 0.37.1:
 * Bug fixes:
