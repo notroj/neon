@@ -35,6 +35,8 @@ jobs:
                        --enable-debug --enable-static --disable-shared
                        CFLAGS="-g -O0 --coverage" LDFLAGS="--coverage"
     - run: make -j`nproc`
+    # Name core files as expected by test/ci-backtrace.sh.
+    - run: sudo sysctl -w kernel.core_pattern=core.%e.%p
     # Record the result rather than failing here, so that a coverage
     # report is still produced for a run with failing tests.
     - name: make check
@@ -44,6 +46,8 @@ jobs:
                                 TEST_CONNECT_TIMEOUT=192.0.2.1
     - if: steps.check.outcome == 'failure'
       run: if test -f test/debug.log; then cat test/debug.log; fi
+    - if: steps.check.outcome == 'failure'
+      run: sudo apt-get update && sudo apt-get -y install gdb && sh test/ci-backtrace.sh
 
     - name: Report coverage
       if: always()
