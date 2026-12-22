@@ -27,8 +27,11 @@
 #include <string.h>
 #endif
 
+#include <time.h>
+
 #include "ne_uri.h"
 #include "ne_alloc.h"
+#include "ne_string.h"
 
 #include "tests.h"
 
@@ -757,6 +760,61 @@ static int normalize_empty(void)
     return OK;
 }
 
+/* Untrusted URIs must be handled in linear time. Quadratic handling
+ * of paths of this length takes many times the limit used. */
+#define LONG_PATH (256 * 1024)
+#define MAX_SECONDS (2)
+
+static int complexity(void)
+{
+    static const char *const units[] = {
+        "/", "/a", "/.", "/./", "/a/..", "/..", "/a/a/..", "//..",
+        "/%2e", "/a/%2e%2e", "%2e", "%41", "%27", "%25", "%", ".", "a", ":",
+        NULL
+    };
+    size_t n;
+
+    for (n = 0; units[n]; n++) {
+        size_t ulen = strlen(units[n]), len;
+        char *path = ne_malloc(LONG_PATH + ulen + 2), *other;
+        ne_uri u1 = {0}, u2 = {0}, base = {0}, dest;
+        clock_t start;
+        double secs;
+
+        path[0] = '/';
+        for (len = 1; len < LONG_PATH; len += ulen)
+            memcpy(path + len, units[n], ulen);
+        path[len] = '\0';
+        /* Differ only at the end. */
+        other = ne_concat(path, "b", NULL);
+
+        u1.scheme = u2.scheme = base.scheme = "http";
+        u1.host = u2.host = base.host = "x";
+        base.path = "/";
+        u1.path = path;
+        u2.path = other;
+
+        start = clock();
+
+        ne_uri_normalize(&dest, &u1, NE_URI_NORM_RFC|NE_URI_NORM_PCHAR);
+        ne_uri_free(&dest);
+        ne_uri_resolve(&base, &u1, &dest);
+        ne_uri_free(&dest);
+        ne_uri_cmp(&u1, &u2);
+        ne_path_compare(path, other);
+        ne_path_childof(path, other);
+
+        secs = (double)(clock() - start) / CLOCKS_PER_SEC;
+        ONV(secs > MAX_SECONDS,
+            ("took %.1f seconds for path of repeated '%s'", secs, units[n]));
+
+        ne_free(path);
+        ne_free(other);
+    }
+
+    return OK;
+}
+
 ne_test tests[] = {
     T(simple),
     T(simple_ssl),
@@ -775,5 +833,6 @@ ne_test tests[] = {
     T(copy),
     T(normalize),
     T(normalize_empty),
+    T(complexity),
     T(NULL)
 };
