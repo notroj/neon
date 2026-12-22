@@ -214,6 +214,8 @@ struct ne_socket_s {
 
     void *progress_ud;
     int rdtimeout, cotimeout; /* timeouts */
+    int actimeout; /* accept timeout: the read timeout if set
+                    * explicitly, otherwise zero for no timeout. */
     const struct iofns *ops;
     /* Interrupt callback, see ne_sock_set_intr(). */
     ne_sock_intr_fn intr_fn;
@@ -1828,11 +1830,32 @@ void ne_iaddr_free(ne_inet_addr *addr)
 
 int ne_sock_accept(ne_socket *sock, int listener) 
 {
-    int fd = accept(listener, NULL, NULL);
+    int fd;
 
+    /* The default read timeout is not applied here, so by default this
+     * waits indefinitely. */
+    if (sock->actimeout > 0 || sock->intr_fn) {
+        int ret = raw_poll(sock, listener, 0,
+                           sock->actimeout > 0 ? sock->actimeout : -1);
+
+        if (ret == 0) {
+            set_error(sock, _("Connection timed out"));
+            return NE_SOCK_TIMEOUT;
+        }
+        else if (ret == NE_SOCK_INTR) {
+            set_error(sock, _("Operation interrupted"));
+            return NE_SOCK_INTR;
+        }
+        else if (ret < 0) {
+            set_strerror(sock, ne_errno);
+            return NE_SOCK_ERROR;
+        }
+    }
+
+    fd = accept(listener, NULL, NULL);
     if (fd < 0) {
         set_strerror(sock, ne_errno);
-        return -1;
+        return NE_SOCK_ERROR;
     }
 
     sock->fd = fd;
@@ -1847,6 +1870,7 @@ int ne_sock_fd(const ne_socket *sock)
 void ne_sock_read_timeout(ne_socket *sock, int timeout)
 {
     sock->rdtimeout = timeout;
+    sock->actimeout = timeout;
 }
 
 void ne_sock_set_intr(ne_socket *sock, ne_sock_intr_fn fn, void *userdata)

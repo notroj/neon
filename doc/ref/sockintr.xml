@@ -35,9 +35,9 @@ typedef int (*ne_sock_intr_fn)(void *userdata);
 
     <para>The <function>ne_sock_set_intr</function> function registers
     a callback which is invoked whilst waiting for the socket to
-    become ready during a blocking read or connect operation. If the
-    callback returns non-zero, the operation in progress is abandoned
-    and fails with <errorcode>NE_SOCK_INTR</errorcode>. If
+    become ready during a blocking read, accept or connect
+    operation. If the callback returns non-zero, the operation in
+    progress is abandoned and fails with <errorcode>NE_SOCK_INTR</errorcode>. If
     <parameter>fn</parameter> is &null;, any callback previously
     registered for the socket is removed.</para>
 
