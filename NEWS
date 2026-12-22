@@ -17,6 +17,7 @@ Changes in release 0.38.0:
    for a PKCS#11 token PIN, and failing if one was required
  - ne_path_compare(), ne_path_childof() are now case-sensitive
  - ne_path_childof() no longer matches a partial path segment
+ - fix quadratic run time in ne_uri_resolve() for long paths
 
 Changes in release 0.37.1:
 * Bug fixes:

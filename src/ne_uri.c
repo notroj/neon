@@ -343,20 +343,21 @@ static char *merge_paths(const ne_uri *base, const char *path)
 }
 
 /* This function directly implements the "Remove Dot Segments"
- * algorithm described in RFC 3986 section 5.2.4. */
+ * algorithm described in RFC 3986 section 5.2.4. The path may be
+ * untrusted, so this must run in linear time: 'end' tracks the end of
+ * the output buffer to avoid searching for it. */
 static char *remove_dot_segments(const char *path)
 {
-    char *in, *inc, *out;
+    char *in, *inc, *out, *end;
 
     inc = in = ne_strdup(path);
-    out = ne_malloc(strlen(path) + 1);
-    out[0] = '\0';
+    end = out = ne_malloc(strlen(path) + 1);
 
     while (in[0]) {
         /* case 2.A: */
         if (strncmp(in, "./", 2) == 0) {
             in += 2;
-        } 
+        }
         else if (strncmp(in, "../", 3) == 0) {
             in += 3;
         }
@@ -371,25 +372,21 @@ static char *remove_dot_segments(const char *path)
 
         /* case 2.C: */
         else if (strncmp(in, "/../", 4) == 0 || strcmp(in, "/..") == 0) {
-            char *p;
-
             /* Make the next character in the input buffer a "/": */
             if (in[3] == '\0') {
                 /* terminating "/.." case */
                 in += 2;
                 in[0] = '/';
-            } else {
+            }
+            else {
                 /* "/../" prefix case */
                 in += 3;
             }
 
             /* Trim the last component from the output buffer, or
              * empty it. */
-            p = strrchr(out, '/');
-            if (p) {
-                *p = '\0';
-            } else {
-                out[0] = '\0';
+            while (end > out) {
+                if (*--end == '/') break;
             }
         }
 
@@ -408,11 +405,13 @@ static char *remove_dot_segments(const char *path)
             /* Otherwise, copy the whole string */
             if (p == NULL) p = strchr(in, '\0');
 
-            strncat(out, in, p - in);
+            memcpy(end, in, p - in);
+            end += p - in;
             in = p;
         }
     }
 
+    *end = '\0';
     ne_free(inc);
 
     return out;
