@@ -1315,8 +1315,15 @@ ne_ssl_client_cert *ne_ssl_clicert_import(const unsigned char *buffer, size_t bu
     }
 
     if (gnutls_pkcs12_verify_mac(p12, "") == 0) {
-        if (pkcs12_parse(p12, &pkey, &cert, &friendly_name, "") != 0
-            || !cert || !pkey) {
+        if (pkcs12_parse(p12, &pkey, &cert, &friendly_name, "") != 0) {
+            gnutls_pkcs12_deinit(p12);
+            return NULL;
+        }
+
+        if (!cert || !pkey) {
+            if (cert) gnutls_x509_crt_deinit(cert);
+            if (pkey) gnutls_x509_privkey_deinit(pkey);
+            if (friendly_name) ne_free(friendly_name);
             gnutls_pkcs12_deinit(p12);
             return NULL;
         }
@@ -1594,12 +1601,14 @@ ne_ssl_certificate *ne_ssl_cert_import(const char *data)
     gnutls_datum_t buffer = { NULL, 0 };
     gnutls_x509_crt_t x5;
 
-    if (gnutls_x509_crt_init(&x5) != 0)
-        return NULL;
-
     /* decode the base64 to get the raw DER representation */
     len = ne_unbase64(data, &der);
     if (len == 0) return NULL;
+
+    if (gnutls_x509_crt_init(&x5) != 0) {
+        ne_free(der);
+        return NULL;
+    }
 
     buffer.data = der;
     buffer.size = len;

@@ -2174,8 +2174,16 @@ int ne_sock_handshake(ne_socket *sock, ne_ssl_context *ctx,
         /* New session.  The old method of using the _get_data
          * function seems to be broken with 1.3.0 and later*/
 #if defined(HAVE_GNUTLS_SESSION_GET_DATA2)
+        if (ctx->cache.client.data) {
+            gnutls_free(ctx->cache.client.data);
+            ctx->cache.client.data = NULL;
+        }
         gnutls_session_get_data2(sock_ssl(sock), &ctx->cache.client);
 #else
+        if (ctx->cache.client.data) {
+            ne_free(ctx->cache.client.data);
+            ctx->cache.client.data = NULL;
+        }
         ctx->cache.client.len = 0;
         if (gnutls_session_get_data(sock_ssl(sock), NULL, 
                                     &ctx->cache.client.len) == 0) {
