@@ -236,7 +236,11 @@ ssize_t ne_sock_readline(ne_socket *sock, char *buffer, size_t len);
 ssize_t ne_sock_fullread(ne_socket *sock, char *buffer, size_t len);
 
 /* Accepts a connection from listening socket 'fd' and places the
- * socket in 'sock'.  Returns zero on success or -1 on failure. */
+ * socket in 'sock'.  If a read timeout has been set for 'sock' using
+ * ne_sock_read_timeout(), it limits the time spent waiting for a
+ * connection; otherwise, waits indefinitely.  Returns zero on success,
+ * NE_SOCK_TIMEOUT if no connection arrives before the timeout, or
+ * another NE_SOCK_* value on error. */
 int ne_sock_accept(ne_socket *sock, int fd);
 
 /* Returns the file descriptor used for socket 'sock'. */
@@ -282,7 +286,8 @@ void ne_sock_set_error(ne_socket *sock, const char *format, ...)
     ne_attribute((format (printf, 2, 3)));
 
 /* Set read timeout for socket, in seconds; must be a non-zero
- * positive integer. */
+ * positive integer.  If set before calling ne_sock_accept(), the
+ * timeout also applies to waiting for a connection. */
 void ne_sock_read_timeout(ne_socket *sock, int timeout);
 
 /* Callback type used by ne_sock_set_intr(); returns non-zero if the
@@ -290,10 +295,10 @@ void ne_sock_read_timeout(ne_socket *sock, int timeout);
 typedef int (*ne_sock_intr_fn)(void *userdata);
 
 /* Register a callback which is invoked whilst waiting for the socket
- * to become ready during a blocking read or TCP connect operation.  If
- * the callback returns non-zero, the operation in progress is
- * abandoned and fails with NE_SOCK_INTR.  If 'fn' is NULL, any
- * callback previously registered is removed.
+ * to become ready during a blocking read, accept or TCP connect
+ * operation.  If the callback returns non-zero, the operation in
+ * progress is abandoned and fails with NE_SOCK_INTR.  If 'fn' is
+ * NULL, any callback previously registered is removed.
  *
  * The callback is invoked from inside the blocking operation, and may
  * be invoked repeatedly (at least once a second) for a single

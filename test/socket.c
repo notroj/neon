@@ -36,6 +36,8 @@
 #include <unistd.h> /* for gethostname() */
 #endif
 #include <time.h> /* for time() */
+#include <errno.h>
+#include <netinet/in.h>
 
 #include "ne_socket.h"
 #include "ne_utils.h"
@@ -980,6 +982,88 @@ static int fullread_timeout(void)
     TO_FINISH;
 }   
 
+/* Create a socket listening on an ephemeral loopback port. */
+static int make_listener(int *ls, unsigned int *port)
+{
+    struct sockaddr_in sa = {0};
+    socklen_t salen = sizeof sa;
+
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    *ls = socket(AF_INET, SOCK_STREAM, 0);
+    ONN("could not create listener", *ls < 0);
+    ONV(bind(*ls, (struct sockaddr *)&sa, sizeof sa)
+        || listen(*ls, 5)
+        || getsockname(*ls, (struct sockaddr *)&sa, &salen),
+        ("could not set up listener: %s", strerror(errno)));
+
+    *port = ntohs(sa.sin_port);
+    return OK;
+}
+
+/* With a read timeout set, waiting for a peer which never connects
+ * must time out. */
+static int accept_timeout(void)
+{
+    ne_socket *sock = ne_sock_create();
+    unsigned int port;
+    int ls;
+
+    CALL(make_listener(&ls, &port));
+    ne_sock_read_timeout(sock, 1);
+
+    to_start = time(NULL);
+    TO_OP(ne_sock_accept(sock, ls));
+    to_finish = time(NULL);
+
+    ONN("timeout ignored, or very slow machine", to_finish - to_start > 3);
+    ONV(strcmp(ne_sock_error(sock), "Connection timed out"),
+        ("unexpected error string: %s", ne_sock_error(sock)));
+    ONN("socket has fd after timeout", ne_sock_fd(sock) != -1);
+
+    ne_sock_close(sock);
+    close(ls);
+    return OK;
+}
+
+/* Accept a pending connection using the given read timeout, or without
+ * setting one if zero. */
+static int do_accept(int timeout)
+{
+    static const unsigned char raw[4] = { 127, 0, 0, 1 };
+    ne_socket *client = ne_sock_create(), *server = ne_sock_create();
+    ne_inet_addr *ia = ne_iaddr_make(ne_iaddr_ipv4, raw);
+    unsigned int port;
+    int ls, ret;
+
+    CALL(make_listener(&ls, &port));
+
+    ret = ne_sock_connect(client, ia, port);
+    ONV(ret, ("connect failed: %s", ne_sock_error(client)));
+
+    if (timeout) ne_sock_read_timeout(server, timeout);
+    ret = ne_sock_accept(server, ls);
+    ONV(ret, ("accept got %d not success: %s", ret, ne_sock_error(server)));
+
+    ONV(ne_sock_fullwrite(client, "x", 1),
+        ("write failed: %s", ne_sock_error(client)));
+    ONV(ne_sock_read(server, buffer, 1) != 1 || buffer[0] != 'x',
+        ("read failed: %s", ne_sock_error(server)));
+
+    ne_iaddr_free(ia);
+    ne_sock_close(client);
+    ne_sock_close(server);
+    close(ls);
+    return OK;
+}
+
+static int accept_pending(void)
+{
+    CALL(do_accept(0));
+    return do_accept(5);
+}
+
 static int serve_expect(ne_socket *sock, void *ud)
 {
     struct string *str = ud;
@@ -1380,6 +1464,35 @@ static int intr_block(void)
 
     CALL(intr_begin(&sock, &st));
     return intr_end(sock, ne_sock_block(sock, 5), 1);
+}
+
+/* The callback is consulted whilst waiting for a connection, whether
+ * or not a read timeout is set. */
+static int intr_accept(void)
+{
+    int timeout;
+
+    for (timeout = 0; timeout <= 5; timeout += 5) {
+        struct intr_state st = { 0, 2 };
+        ne_socket *sock = ne_sock_create();
+        unsigned int port;
+        int ls, ret;
+
+        CALL(make_listener(&ls, &port));
+        if (timeout) ne_sock_read_timeout(sock, timeout);
+        ne_sock_set_intr(sock, intr_cb, &st);
+
+        ret = ne_sock_accept(sock, ls);
+        ONV(ret != NE_SOCK_INTR,
+            ("accept with timeout %d was not interrupted: got %d (%s)",
+             timeout, ret, ne_sock_error(sock)));
+        ONV(st.calls != 2, ("callback invoked %d times, not 2", st.calls));
+
+        ne_sock_close(sock);
+        close(ls);
+    }
+
+    return OK;
 }
 
 /* Registering a NULL callback removes it: the read must then run to
@@ -1902,11 +2015,14 @@ ne_test tests[] = {
     T(readline_timeout),
     T(fullread_timeout),
     T(block_timeout),
+    T(accept_timeout),
+    T(accept_pending),
     T(intr_read),
     T(intr_slice),
     T(intr_peek),
     T(intr_readline),
     T(intr_block),
+    T(intr_accept),
     T(intr_unset),
     T(intr_buffered),
     T(socks_proxy),
