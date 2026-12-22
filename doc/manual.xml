@@ -83,6 +83,7 @@
 <!ENTITY reftok SYSTEM "ref/tok.xml">
 <!ENTITY refshave SYSTEM "ref/shave.xml">
 <!ENTITY refvers SYSTEM "ref/vers.xml">
+<!ENTITY refurinorm SYSTEM "ref/urinorm.xml">
 <!ENTITY refinit SYSTEM "ref/init.xml">
 <!ENTITY refi18n SYSTEM "ref/i18n.xml">
 <!ENTITY reffeat SYSTEM "ref/feat.xml">
@@ -226,6 +227,7 @@ ignoring the WebDAV support if desired.</para>
     &refclicert; <!-- ne_ssl_client_cert -->
     &refstatus; <!-- ne_status -->
     &reftok; <!-- ne_token -->
+    &refurinorm; <!-- ne_uri_normalize -->
     &refvers; <!-- ne_version_match -->
     &refxml; <!-- ne_xml_parser -->
     &refxmlreq; <!-- ne_xml_parse_response -->

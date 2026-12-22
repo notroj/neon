@@ -36,8 +36,6 @@
 
 #include <stdio.h>
 
-#include <ctype.h>
-
 #include "ne_string.h" /* for ne_buffer */
 #include "ne_alloc.h"
 #include "ne_uri.h"
@@ -56,7 +54,7 @@
 #define QU (0x0200) /* "?" */
 
 #define DG (0x0400) /* DIGIT */
-#define AL (0x0800) /* ALPHA */
+#define AL (0x0800) /* ALPHA, except those in AF */
 
 #define GD (0x1000) /* gen-delims    = "#" / "[" / "]" 
                      * ... except ":", "/", "@", and "?" */
@@ -66,20 +64,22 @@
                      * ... except "+" which is PS */
 
 #define OT (0x4000) /* others */
-/* UNUSED  (0x8000) .. only remaining bit. */
+#define AF (0x8000) /* "A" to "F", "a" to "f" */
+/* ... no remaining bits. */
 
-/* ALL defined characters classes, note that 0x8000 is an unused class
- * bit so is not (currently) included. */
-#define URI_ALL (0x7FFF)
+/* ALL defined characters classes. */
+#define URI_ALL (0xFFFF)
 
-#define URI_ALPHA (AL)
+#define URI_ALPHA (AL | AF)
 #define URI_DIGIT (DG)
+/* HEXDIG, allowing either case. */
+#define URI_HEXDIG (DG | AF)
 #define URI_NONURI (OT)
 
 /* unreserved = ALPHA / DIGIT / "-" / "." / "_" / "~" */
-#define URI_UNRESERVED (AL | DG | DS | DT | US | TD)
+#define URI_UNRESERVED (URI_ALPHA | DG | DS | DT | US | TD)
 /* scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) */
-#define URI_SCHEME (AL | DG | PS | DS | DT)
+#define URI_SCHEME (URI_ALPHA | DG | PS | DS | DT)
 /* real sub-delims definition, including "+" */
 #define URI_SUBDELIM (PS | SD)
 /* real gen-delims definition, including ":", "/", "@" and "?" */
@@ -88,6 +88,8 @@
 #define URI_USERINFO (URI_UNRESERVED | PC | URI_SUBDELIM | CL)
 /* pchar = unreserved / pct-encoded / sub-delims / ":" / "@" */
 #define URI_PCHAR (URI_UNRESERVED | PC | URI_SUBDELIM | CL | AT)
+/* invented: reserved characters which are allowed in pchar */
+#define URI_PCHAR_RESERVED (URI_SUBDELIM | CL | AT)
 /* invented: segchar = pchar / "/" */
 #define URI_SEGCHAR (URI_PCHAR | FS)
 /* query = *( pchar / "/" / "?" ) */
@@ -113,9 +115,9 @@ static const unsigned short uri_chars[256] = {
 /*   1x */ OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT,
 /*   2x */ OT, SD, OT, GD, SD, PC, SD, SD, SD, SD, SD, PS, SD, DS, DT, FS,
 /*   3x */ DG, DG, DG, DG, DG, DG, DG, DG, DG, DG, CL, SD, OT, SD, OT, QU,
-/*   4x */ AT, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL,
+/*   4x */ AT, AF, AF, AF, AF, AF, AF, AL, AL, AL, AL, AL, AL, AL, AL, AL,
 /*   5x */ AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, GD, OT, GD, OT, US,
-/*   6x */ OT, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL,
+/*   6x */ OT, AF, AF, AF, AF, AF, AF, AL, AL, AL, AL, AL, AL, AL, AL, AL,
 /*   7x */ AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, AL, OT, OT, OT, TD, OT,
 /*   8x */ OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, 
 /*   9x */ OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, OT, 
@@ -128,6 +130,15 @@ static const unsigned short uri_chars[256] = {
 };
 
 #define uri_lookup(ch) (uri_chars[(unsigned char)ch])
+
+/* Evaluates to non-zero if string at P is a valid pct-encoded
+ * sequence. */
+#define IS_PCT(p) ((p)[0] == '%' && (uri_lookup((p)[1]) & URI_HEXDIG) \
+                   && (uri_lookup((p)[2]) & URI_HEXDIG))
+
+/* Convert an integer in the range 0..15 to an upper-case ASCII
+ * hexadecimal character. */
+#define HEX2ASC_UPPER(x) ((char) ((x) > 9 ? (x) - 10 + 'A' : (x) + '0'))
 
 char *ne_path_parent(const char *uri) 
 {
@@ -473,6 +484,152 @@ ne_uri *ne_uri_copy(ne_uri *dest, const ne_uri *src)
     return dest;
 }
 
+/* Returns non-zero if string has no invalid pct-encoding. */
+static int valid_pct(const char *str)
+{
+    for (; *str; str++)
+        if (*str == '%' && !IS_PCT(str)) return 0;
+
+    return 1;
+}
+
+/* Returns a normalized copy of URI component 'in'. Any pct-encoded
+ * character with a class matching 'decode' is decoded; if 'flags' has
+ * NE_URI_NORM_CASE set, the hex digits of other pct-encoded sequences
+ * are converted to upper-case. If 'lower' is non-zero, all characters
+ * outside pct-encoded sequences are converted to lower-case.
+ *
+ * If the component has any invalid pct-encoding, all sequences are
+ * left unchanged; e.g. decoding "%%37e" to "%7e" must be avoided. */
+static char *normalize_pct(const char *in, unsigned int decode,
+                           unsigned int flags, int lower)
+{
+    const char *p;
+    char *ret = ne_malloc(strlen(in) + 1), *out = ret;
+    int valid = valid_pct(in);
+
+    for (p = in; *p; p++) {
+        if (valid && IS_PCT(p)) {
+            unsigned char ch = NE_ASC2HEX(p[1]) << 4 | NE_ASC2HEX(p[2]);
+
+            if (uri_lookup(ch) & decode) {
+                *out++ = lower ? ne_tolower(ch) : ch;
+            }
+            else {
+                *out++ = '%';
+                if (flags & NE_URI_NORM_CASE) {
+                    *out++ = HEX2ASC_UPPER(ch >> 4);
+                    *out++ = HEX2ASC_UPPER(ch & 0x0f);
+                }
+                else {
+                    *out++ = p[1];
+                    *out++ = p[2];
+                }
+            }
+            p += 2;
+        }
+        else {
+            *out++ = lower ? ne_tolower(*p) : *p;
+        }
+    }
+
+    *out = '\0';
+    return ret;
+}
+
+/* Returns normalized copy of host. */
+static char *normalize_host(const char *host, unsigned int decode,
+                            unsigned int flags)
+{
+    if (host[0] == '[') {
+        /* For an IP-literal, leave alone any zone identifier, which
+         * can be case-sensitive and follows a literal "%". */
+        char *ret = ne_strdup(host), *p;
+
+        if (flags & NE_URI_NORM_CASE)
+            for (p = ret; *p && *p != '%'; p++)
+                *p = ne_tolower(*p);
+
+        return ret;
+    }
+
+    return normalize_pct(host, decode, flags, flags & NE_URI_NORM_CASE);
+}
+
+ne_uri *ne_uri_normalize(ne_uri *dest, const ne_uri *src,
+                         unsigned int flags)
+{
+    unsigned int decode = (flags & NE_URI_NORM_PCT) ? URI_UNRESERVED : 0;
+    unsigned int defport = src->scheme ? ne_uri_defaultport(src->scheme) : 0;
+
+    memset(dest, 0, sizeof *dest);
+
+    if (src->scheme) {
+        dest->scheme = ne_strdup(src->scheme);
+        if (flags & NE_URI_NORM_CASE) ne_strlower(dest->scheme);
+    }
+
+    if (src->host) dest->host = normalize_host(src->host, decode, flags);
+    if (src->userinfo)
+        dest->userinfo = normalize_pct(src->userinfo, decode, flags, 0);
+    if (src->query)
+        dest->query = normalize_pct(src->query, decode, flags, 0);
+    if (src->fragment)
+        dest->fragment = normalize_pct(src->fragment, decode, flags, 0);
+
+    dest->port = src->port;
+    if ((flags & NE_URI_NORM_SCHEME) && dest->port == defport)
+        dest->port = 0;
+
+    if (src->path) {
+        unsigned int pdecode = decode;
+
+        if (flags & NE_URI_NORM_PCHAR) pdecode |= URI_PCHAR_RESERVED;
+
+        /* Encoded dot segments must be recognized as such, or a
+         * following ".." could remove the wrong segment. */
+        if (flags & NE_URI_NORM_DOTS) pdecode |= DT;
+
+        /* For a relative path, a ":" in the first segment could be
+         * taken as the end of a scheme, so it must remain encoded. If
+         * it is already present, nothing can be decoded; otherwise
+         * "%41b:c", which has no scheme, would become "Ab:c". */
+        if (!src->scheme && !src->host && src->path[0] != '/') {
+            pdecode &= ~CL;
+            if (src->path[strcspn(src->path, ":/")] == ':')
+                pdecode = 0;
+        }
+
+        dest->path = normalize_pct(src->path, pdecode, flags, 0);
+
+        /* If the path has invalid pct-encoding, removing the segment
+         * containing it could make the rest of the path valid, and
+         * normalizing again would then give a different result. */
+        if ((flags & NE_URI_NORM_DOTS) && valid_pct(src->path)
+            && (src->scheme || src->host || src->path[0] == '/')) {
+            char *path = remove_dot_segments(dest->path);
+
+            /* Without a host, a path with a leading "//" would be
+             * taken as an authority, so the dots must be kept. */
+            if (!src->host && strncmp(path, "//", 2) == 0) {
+                ne_free(path);
+            }
+            else {
+                ne_free(dest->path);
+                dest->path = path;
+            }
+        }
+
+        if ((flags & NE_URI_NORM_SCHEME) && defport && src->host
+            && dest->path[0] == '\0') {
+            ne_free(dest->path);
+            dest->path = ne_strdup("/");
+        }
+    }
+
+    return dest;
+}
+
 void ne_uri_free(ne_uri *u)
 {
     if (u->host) ne_free(u->host);
@@ -484,24 +641,24 @@ void ne_uri_free(ne_uri *u)
     memset(u, 0, sizeof *u);
 }
 
-char *ne_path_unescape(const char *uri) 
+char *ne_path_unescape(const char *uri)
 {
     const char *pnt;
     char *ret, *retpos, buf[5] = { "0x00" };
     retpos = ret = ne_malloc(strlen(uri) + 1);
     for (pnt = uri; *pnt != '\0'; pnt++) {
-	if (*pnt == '%') {
-	    if (!isxdigit((unsigned char) pnt[1]) || 
-		!isxdigit((unsigned char) pnt[2])) {
-		/* Invalid URI */
+        if (*pnt == '%') {
+            if (!IS_PCT(pnt)) {
+                /* Invalid URI */
                 ne_free(ret);
-		return NULL;
-	    }
-	    buf[2] = *++pnt; buf[3] = *++pnt; /* bit faster than memcpy */
-	    *retpos++ = (char)strtol(buf, NULL, 16);
-	} else {
-	    *retpos++ = *pnt;
-	}
+                return NULL;
+            }
+            buf[2] = *++pnt; buf[3] = *++pnt; /* bit faster than memcpy */
+            *retpos++ = (char)strtol(buf, NULL, 16);
+        }
+        else {
+            *retpos++ = *pnt;
+        }
     }
     *retpos = '\0';
     return ret;
@@ -565,8 +722,8 @@ char *ne_path_escapef(const char *path, unsigned int flags)
 #define CMP(field) CMPWITH(field, strcmp)
 #define CASECMP(field) CMPWITH(field, ne_strcasecmp)
 
-/* As specified by RFC 2616, section 3.2.3. */
-int ne_uri_cmp(const ne_uri *u1, const ne_uri *u2)
+/* Compare u1 and u2 without normalization except for case. */
+static int compare_uris(const ne_uri *u1, const ne_uri *u2)
 {
     int n;
     
@@ -584,25 +741,72 @@ int ne_uri_cmp(const ne_uri *u1, const ne_uri *u2)
 #undef CASECMP
 #undef CMPWITH
 
-/* TODO: implement properly */
-int ne_path_compare(const char *a, const char *b) 
+/* As specified by RFC 9110, section 4.2.3. */
+int ne_uri_cmp(const ne_uri *u1, const ne_uri *u2)
+{
+    ne_uri n1, n2;
+    int ret;
+
+    /* Avoid normalizing if the URIs already match. */
+    if (compare_uris(u1, u2) == 0) return 0;
+
+    ne_uri_normalize(&n1, u1, NE_URI_NORM_RFC);
+    ne_uri_normalize(&n2, u2, NE_URI_NORM_RFC);
+
+    ret = compare_uris(&n1, &n2);
+
+    ne_uri_free(&n1);
+    ne_uri_free(&n2);
+
+    return ret;
+}
+
+/* Returns copy of path normalized for comparison. */
+static char *normalize_path(const char *path)
+{
+    return normalize_pct(path, URI_UNRESERVED | URI_PCHAR_RESERVED,
+                         NE_URI_NORM_CASE, 0);
+}
+
+/* Compare normalized paths, ignoring any trailing slash. */
+static int compare_paths(const char *a, const char *b)
 {
     int ret = ne_strcasecmp(a, b);
     if (ret) {
-	/* This logic says: "If the lengths of the two URIs differ by
-	 * exactly one, and the LONGER of the two URIs has a trailing
-	 * slash and the SHORTER one DOESN'T, then..." */
-	int traila = ne_path_has_trailing_slash(a),
-	    trailb = ne_path_has_trailing_slash(b),
-	    lena = strlen(a), lenb = strlen(b);
-	if (traila != trailb && abs(lena - lenb) == 1 &&
-	    ((traila && lena > lenb) || (trailb && lenb > lena))) {
-	    /* Compare them, ignoring the trailing slash on the longer
-	     * URI */
-	    if (strncasecmp(a, b, lena < lenb ? lena : lenb) == 0)
-		ret = 0;
-	}
+        /* This logic says: "If the lengths of the two URIs differ by
+         * exactly one, and the LONGER of the two URIs has a trailing
+         * slash and the SHORTER one DOESN'T, then..." */
+        int traila = ne_path_has_trailing_slash(a),
+            trailb = ne_path_has_trailing_slash(b);
+        size_t lena = strlen(a), lenb = strlen(b);
+        if ((traila && !trailb && lena == lenb + 1)
+            || (trailb && !traila && lenb == lena + 1)) {
+            /* Compare them, ignoring the trailing slash on the longer
+             * URI */
+            if (strncasecmp(a, b, lena < lenb ? lena : lenb) == 0)
+                ret = 0;
+        }
     }
+    return ret;
+}
+
+int ne_path_compare(const char *a, const char *b)
+{
+    char *na, *nb;
+    int ret;
+
+    /* Only pct-encoded sequences are changed by normalization. */
+    if (strchr(a, '%') == NULL && strchr(b, '%') == NULL)
+        return compare_paths(a, b);
+
+    na = normalize_path(a);
+    nb = normalize_path(b);
+
+    ret = compare_paths(na, nb);
+
+    ne_free(na);
+    ne_free(nb);
+
     return ret;
 }
 
@@ -643,17 +847,23 @@ char *ne_uri_unparse(const ne_uri *uri)
 
 /* Give it a path segment, it returns non-zero if child is 
  * a child of parent. */
-int ne_path_childof(const char *parent, const char *child) 
+int ne_path_childof(const char *parent, const char *child)
 {
-    char *root = ne_strdup(child);
+    /* Normalize first since the lengths are compared. */
+    char *np = normalize_path(parent), *root = normalize_path(child);
+    size_t plen = strlen(np);
     int ret;
-    if (strlen(parent) >= strlen(child)) {
-	ret = 0;
-    } else {
-	/* root is the first of child, equal to length of parent */
-	root[strlen(parent)] = '\0';
-	ret = (ne_path_compare(parent, root) == 0);
+
+    if (plen >= strlen(root)) {
+        ret = 0;
     }
+    else {
+        /* root is the first of child, equal to length of parent */
+        root[plen] = '\0';
+        ret = (compare_paths(np, root) == 0);
+    }
+
+    ne_free(np);
     ne_free(root);
     return ret;
 }
