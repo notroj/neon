@@ -2149,6 +2149,134 @@ static int clicert_uri_fail(void)
     return OK;
 }
 
+/* PKCS#11 URIs for the SoftHSM token set up by makekeys. As with a
+ * typical hardware token, the certs can be read without logging in
+ * but the PIN is needed to use the private keys. */
+#define P11_TOKEN "pkcs11:token=neon-test"
+#define P11_URI P11_TOKEN ";object=client"
+/* A key which requires the PIN again for every signature. */
+#define P11_AUTH_URI P11_TOKEN ";object=client-auth"
+#define P11_PIN P12_PASSPHRASE
+
+/* Load a clicert from a PKCS#11 URI, returning SKIP if not possible. */
+static int load_p11_clicert(const char *uri, ne_ssl_client_cert **cc)
+{
+    if (access("softhsm2.conf", R_OK)) {
+        t_context("SoftHSM and p11tool required for PKCS#11 URI testing");
+        return SKIP;
+    }
+
+    *cc = ne_ssl_clicert_fromuri(uri, 0);
+    /* ENODEV if the SSL library doesn't handle the pkcs11: scheme. */
+    if (*cc == NULL && (errno == ENOTSUP || errno == ENODEV)) {
+        t_context("PKCS#11 URI support not available");
+        return SKIP;
+    }
+    ONV(*cc == NULL, ("could not load client certificate URI %s: %s",
+                      uri, strerror(errno)));
+    return OK;
+}
+
+/* Check that the clicert needs a PIN, that a bad PIN is rejected and
+ * leaves it needing a PIN, and that the good PIN is accepted. */
+static int enter_p11_pin(ne_ssl_client_cert *cc)
+{
+    ONN("cc not in encrypted state", !ne_ssl_clicert_encrypted(cc));
+    ONN("successful decrypt with bad PIN",
+        ne_ssl_clicert_decrypt(cc, "not-the-pin") == 0);
+    ONN("cc decrypted after failed decrypt", !ne_ssl_clicert_encrypted(cc));
+    /* A zero-length PIN must not be treated as "no PIN needed". */
+    ONN("successful decrypt with empty PIN",
+        ne_ssl_clicert_decrypt(cc, "") == 0);
+    ONN("cc decrypted after failed decrypt", !ne_ssl_clicert_encrypted(cc));
+    ONN("unsuccessful decrypt with good PIN",
+        ne_ssl_clicert_decrypt(cc, P11_PIN) != 0);
+    ONN("cc still in encrypted state", ne_ssl_clicert_encrypted(cc));
+    ONN("no owner identity for clicert",
+        ne_ssl_cert_identity(ne_ssl_clicert_owner(cc)) == NULL);
+    return OK;
+}
+
+/* Use the clicert for two separate sessions, the first with a copy;
+ * the PIN is entered once but the token login is needed each time. */
+static int use_clicert_twice(ne_ssl_client_cert *cc)
+{
+    ne_ssl_client_cert *cc2 = ne_ssl_clicert_copy(cc);
+
+    ONN("could not copy clicert", cc2 == NULL);
+    CALL(use_clicert(cc2, 0));
+    return use_clicert(cc, 1);
+}
+
+static int clicert_pkcs11_uri(void)
+{
+    ne_ssl_client_cert *cc;
+
+    CALL(load_p11_clicert(P11_URI, &cc));
+    CALL(enter_p11_pin(cc));
+
+    return use_clicert_twice(cc);
+}
+
+/* The token state must not carry over from the successful login
+ * above: a new object for the same URI needs the PIN again. With
+ * OpenSSL, pkcs11-provider stays logged in to the token until the
+ * process exits. */
+static int clicert_pkcs11_relogin(void)
+{
+#ifndef HAVE_GNUTLS
+    t_context("token login is retained with OpenSSL");
+    return SKIP;
+#else
+    ne_ssl_client_cert *cc;
+
+    CALL(load_p11_clicert(P11_URI, &cc));
+    CALL(enter_p11_pin(cc));
+    ne_ssl_clicert_free(cc);
+
+    return OK;
+#endif
+}
+
+/* The PIN can be given in the URI (RFC 7512 pin-value), in which case
+ * none need be entered. */
+static int clicert_pkcs11_pin_value(void)
+{
+    ne_ssl_client_cert *cc;
+
+    CALL(load_p11_clicert(P11_URI "?pin-value=" P11_PIN, &cc));
+    ONN("cc in encrypted state", ne_ssl_clicert_encrypted(cc));
+    CALL(use_clicert_twice(cc));
+
+#ifdef HAVE_GNUTLS
+    /* With a bad PIN in the URI, the clicert must not be usable. (With
+     * OpenSSL, the token is already logged in; see above) */
+    cc = ne_ssl_clicert_fromuri(P11_URI "?pin-value=not-the-pin", 0);
+    if (cc) {
+        ONN("cc usable with bad pin-value", !ne_ssl_clicert_encrypted(cc));
+        ne_ssl_clicert_free(cc);
+    }
+#endif
+
+    return OK;
+}
+
+/* Use a key which has CKA_ALWAYS_AUTHENTICATE set, so the PIN is
+ * needed again during the handshake, after it has been entered. */
+static int clicert_pkcs11_reauth(void)
+{
+    ne_ssl_client_cert *cc;
+
+    CALL(load_p11_clicert(P11_AUTH_URI, &cc));
+#ifndef HAVE_GNUTLS
+    /* Already logged in to the token. */
+    if (ne_ssl_clicert_encrypted(cc))
+#endif
+    CALL(enter_p11_pin(cc));
+
+    return use_clicert_twice(cc);
+}
+
 /* TODO: code paths still to test in cert verification:
  * - server cert changes between connections: Mozilla gives
  * a "bad MAC decode" error for this; can do better?
@@ -2257,6 +2385,10 @@ ne_test tests[] = {
     T(clicert_uri_copy),
     T(clicert_uri_unenc),
     T(clicert_uri_fail),
+    T(clicert_pkcs11_uri),
+    T(clicert_pkcs11_relogin),
+    T(clicert_pkcs11_pin_value),
+    T(clicert_pkcs11_reauth),
 
     T(NULL) 
 };
