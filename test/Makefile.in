@@ -12,6 +12,7 @@ srcdir = @srcdir@
 VPATH = @srcdir@
 
 LIBS = @LIBS@
+NEON_LIBS = @NEON_LIBS@
 TEST_LIBS = $(LIBTEST) $(LIBS)
 CC = @CC@
 OPENSSL = @OPENSSL@
@@ -25,6 +26,7 @@ ZLIB_HELPERS = file1.gz file2.gz trailing.gz badcsum.gz truncated.gz \
 DAV_TESTS = xml xmlreq twooh7 oldacl acl3744 props lock
 SSL_TESTS = socket-ssl ssl
 SSL_HELPERS = ca-stamp
+ECH_TESTS = ech
 TESTS = @TESTS@
 VALGRIND = valgrind --tool=memcheck --leak-check=yes --trace-children=no --show-reachable=yes
 
@@ -176,6 +178,9 @@ socket-ssl: socket-ssl.lo $(LIBTEST)
 resolve: resolve.lo $(LIBNEON)
 	$(LINK) -o $@ resolve.lo $(LIBNEON)
 
+echtest: echtest.lo $(LIBNEON)
+	$(LINK) -o $@ echtest.lo $(LIBNEON)
+
 common/tests.lo: $(srcdir)/common/tests.c $(OBJDEPS)
 common/child.lo: $(srcdir)/common/child.c $(OBJDEPS) 
 utils.lo: $(srcdir)/utils.c $(OBJDEPS)
@@ -203,8 +208,12 @@ xml.lo: $(srcdir)/xml.c $(OBJDEPS)
 xmlreq.lo: $(srcdir)/xmlreq.c $(OBJDEPS)
 twooh7.lo: $(srcdir)/twooh7.c $(OBJDEPS)
 resolve.lo: $(srcdir)/resolve.c $(OBJDEPS)
+ech.lo: $(srcdir)/ech.c $(OBJDEPS)
 largefile.lo: $(srcdir)/largefile.c $(OBJDEPS)
 
+# The test uses the ldns and SSL libraries directly.
+ech: ech.lo $(DEPS)
+	$(LINK) -o $@ ech.lo $(LDADD) $(NEON_LIBS)
 auth: auth.lo $(DEPS)
 	$(LINK) -o $@ auth.lo $(LDADD)
 basic: basic.lo $(DEPS)

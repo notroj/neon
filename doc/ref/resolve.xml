@@ -12,6 +12,8 @@
     <refname id="ne_addr_next">ne_addr_next</refname>
     <refname id="ne_addr_error">ne_addr_error</refname>
     <refname id="ne_addr_canonical">ne_addr_canonical</refname>
+    <refname id="ne_addr_getdata">ne_addr_getdata</refname>
+    <refname id="ne_addr_ttl">ne_addr_ttl</refname>
     <refname id="ne_addr_destroy">ne_addr_destroy</refname>
     <refpurpose>functions to resolve hostnames to addresses</refpurpose>
   </refnamediv>
@@ -56,6 +58,17 @@
       </funcprototype>
 
       <funcprototype>
+        <funcdef>const ne_addr_data *<function>ne_addr_getdata</function></funcdef>
+        <paramdef>ne_sock_addr *<parameter>addr</parameter></paramdef>
+        <paramdef>ne_addr_data_type <parameter>type</parameter></paramdef>
+      </funcprototype>
+
+      <funcprototype>
+        <funcdef>unsigned int <function>ne_addr_ttl</function></funcdef>
+        <paramdef>const ne_sock_addr *<parameter>addr</parameter></paramdef>
+      </funcprototype>
+
+      <funcprototype>
         <funcdef>void <function>ne_addr_destroy</function></funcdef>
         <paramdef>ne_sock_addr *<parameter>addr</parameter></paramdef>
       </funcprototype>
@@ -73,7 +86,9 @@
     addresses) associated with the hostname.  The
     <parameter>flags</parameter> parameter should be zero, or if
     <literal>NE_ADDR_CANON</literal> used, the canonical name for
-    the hostname will be determined.</para>
+    the hostname will be determined. If
+    <literal>NE_ADDR_HTTPS</literal> is used, HTTPS records are looked
+    up rather than addresses, as described below.</para>
 
     <para>The <parameter>hostname</parameter> passed to
     <function>ne_addr_resolve</function> can be a DNS hostname
@@ -106,6 +121,75 @@
     <function>ne_addr_resolve</function>, the canonical hostname can
     be retrieved using <function>ne_addr_canonical</function>.</para>
 
+    <para>If the <literal>NE_ADDR_HTTPS</literal> flag is used with
+    <function>ne_addr_resolve</function>, the HTTPS records (defined
+    in <ulink url="https://www.rfc-editor.org/rfc/rfc9460">RFC
+    9460</ulink>) for exactly the given <parameter>hostname</parameter>
+    are looked up, following any alias. The lookup fails if there are
+    no records, or if &neon; was not built with support for the
+    <literal>ldns</literal> library.
+    <function>ne_addr_first</function> and
+    <function>ne_addr_next</function> must be used to iterate through
+    the records, which are returned in priority order. The
+    <type>ne_inet_addr</type> pointer returned must only be compared
+    with &null;. Any records which must be ignored under the rules in
+    RFC 9460 are omitted, but the caller must check that it supports the
+    application protocols specified.</para>
+
+    <para>The <function>ne_addr_getdata</function> function returns
+    data for the record most recently accessed by
+    <function>ne_addr_first</function> or
+    <function>ne_addr_next</function>. If <parameter>type</parameter>
+    is <literal>NE_ADDR_SVCB</literal>, the following fields of the
+    <literal>svcb</literal> member are set for an HTTPS
+    record:</para>
+
+    <variablelist>
+      <varlistentry>
+        <term>const char *<structfield>target</structfield></term>
+        <listitem><simpara>hostname of the server providing the
+        service</simpara></listitem>
+      </varlistentry>
+      <varlistentry>
+        <term>unsigned int <structfield>priority</structfield></term>
+        <listitem><simpara>priority; lower values are
+        preferred</simpara></listitem>
+      </varlistentry>
+      <varlistentry>
+        <term>const char *<structfield>params</structfield></term>
+        <listitem><simpara>all parameters in presentation format, or
+        &null; if there are none</simpara></listitem>
+      </varlistentry>
+      <varlistentry>
+        <term>unsigned int <structfield>port</structfield></term>
+        <listitem><simpara>port number, or zero if not
+        specified</simpara></listitem>
+      </varlistentry>
+      <varlistentry>
+        <term>const unsigned char *<structfield>alpn</structfield>,
+        size_t <structfield>alpnlen</structfield></term>
+        <listitem><simpara>list of additional protocols supported, each
+        an ALPN protocol ID preceded by a length byte, or &null; if not
+        specified</simpara></listitem>
+      </varlistentry>
+      <varlistentry>
+        <term>int <structfield>no_default_alpn</structfield></term>
+        <listitem><simpara>if non-zero, the default protocol
+        (<literal>"http/1.1"</literal>) is only supported if it is listed
+        in <structfield>alpn</structfield></simpara></listitem>
+      </varlistentry>
+      <varlistentry>
+        <term>const unsigned char *<structfield>ech</structfield>,
+        size_t <structfield>echlen</structfield></term>
+        <listitem><simpara>Encrypted Client Hello configuration, or
+        &null; if not present; see <xref
+        linkend="ne_ssl_context_set_ech"/></simpara></listitem>
+      </varlistentry>
+    </variablelist>
+
+    <para>The <function>ne_addr_ttl</function> function returns the
+    TTL of the current HTTPS record, in seconds.</para>
+
     <para>After the address object has been used, it should be
     destroyed using <function>ne_addr_destroy</function>.</para>
 
@@ -117,7 +201,12 @@
     <para><function>ne_addr_resolve</function> returns a pointer to an
     address object, and never &null;.
     <function>ne_addr_error</function> returns the
-    <parameter>buffer</parameter> parameter.</para>
+    <parameter>buffer</parameter> parameter.
+    <function>ne_addr_getdata</function> returns &null; if there is no
+    data of the given type; the pointer returned is otherwise valid
+    until <function>ne_addr_destroy</function> is used.
+    <function>ne_addr_ttl</function> returns zero if no TTL is
+    available, which is always the case for addresses.</para>
 
   </refsect1>
 
@@ -149,7 +238,11 @@ ne_addr_destroy(addr);
   <refsect1>
     <title>History</title>
 
-    <para><function>ne_addr_canonical</function> was added in &neon; 0.30.0.</para>
+    <para><function>ne_addr_canonical</function> was added in &neon; 0.30.0.
+    <function>ne_addr_getdata</function>,
+    <function>ne_addr_ttl</function> and
+    <literal>NE_ADDR_HTTPS</literal> are available in &neon; 0.39.0
+    and later.</para>
   </refsect1>
 
   <refsect1>

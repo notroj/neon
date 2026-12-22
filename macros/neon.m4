@@ -867,6 +867,7 @@ NEON_SSL()
 NEON_GSSAPI()
 NEON_NTLM()
 NEON_LIBPROXY()
+NEON_LDNS()
 
 AC_SUBST(NEON_CFLAGS)
 AC_SUBST(NEON_LIBS)
@@ -1000,17 +1001,20 @@ good
 $4], [$1=no])])])
 
 dnl Less noisy replacement for PKG_CHECK_MODULES
-AC_DEFUN([NE_PKG_CONFIG], [
+AC_DEFUN([NE_PKG_CONFIG_MINVER], [
 
 m4_define([ne_cvar], m4_translit(ne_cv_pkg_[$2], [.-], [__]))dnl
+m4_define([ne_pkg_minver], m4_if([$3], [], [], [--atleast-version $3]))dnl
+m4_define([ne_pkg_msgver], m4_if([$3], [], [for $2 via pkg-config],
+                           [for $2 >= $3 via pkg-config]))dnl
 
 AC_PATH_TOOL(PKG_CONFIG, pkg-config, no)
 if test "x$PKG_CONFIG" = "xno"; then
    : Not using pkg-config
-   $4
+   $5
 else
-   AC_CACHE_CHECK([for $2 pkg-config data], ne_cvar,
-     [if $PKG_CONFIG $2; then
+   AC_CACHE_CHECK([ne_pkg_msgver], ne_cvar,
+     [if $PKG_CONFIG ne_pkg_minver $2; then
         ne_cvar=yes
       else
         ne_cvar=no
@@ -1021,15 +1025,19 @@ else
       $1_LIBS=`$PKG_CONFIG --libs $2`
       $1_VERSION=`$PKG_CONFIG --modversion $2`
       : Using provided pkg-config data
-      $3
+      $4
    else
       : No pkg-config for $2 provided
-      $4
+      $5
    fi
 fi
 
+m4_undefine([ne_pkg_minver])
+m4_undefine([ne_pkg_msgver])
 m4_undefine([ne_cvar])
 ])
+
+AC_DEFUN([NE_PKG_CONFIG], [NE_PKG_CONFIG_MINVER([$1], [$2], [], [$3], [$4])])
 
 dnl Check for an SSL library (GNU TLS or OpenSSL)
 AC_DEFUN([NEON_SSL], [
@@ -1065,7 +1073,11 @@ yes|openssl)
 
    NE_CHECK_OPENSSLVER(ne_cv_lib_ssl097, 0.9.7, 0x00907000L)
    NE_CHECK_OPENSSLVER(ne_cv_lib_ssl110, 1.1.0, 0x10100000L)
-   NE_CHECK_FUNCS(SSL_CIPHER_standard_name ASN1_TIME_to_tm)
+   NE_CHECK_FUNCS(SSL_CIPHER_standard_name ASN1_TIME_to_tm SSL_CTX_set1_echstore)
+   if test "$ac_cv_func_SSL_CTX_set1_echstore" = "yes"; then
+      AC_DEFINE([HAVE_ECH], 1, [Define if TLS Encrypted Client Hello is supported])
+      AC_MSG_NOTICE([TLS ECH support is enabled])
+   fi
    if test "$ne_cv_lib_ssl110" = "yes"; then
       NE_ENABLE_SUPPORT(SSL, [SSL support enabled, using OpenSSL $NE_SSL_VERSION])
       AC_DEFINE(HAVE_OPENSSL11, 1, [Enable OpenSSL 1.1 support])
@@ -1296,6 +1308,23 @@ else
 fi
 ])
 
+dnl Check for ldns, used for HTTPS (service binding) record lookups.
+AC_DEFUN([NEON_LDNS], [
+AC_ARG_WITH(ldns, AS_HELP_STRING(--without-ldns, disable ldns support))
+if test "x$with_ldns" = "xno"; then
+   NE_DISABLE_SUPPORT(LDNS, [ldns support not enabled])
+else
+   # Require 1.8.2+ for ldns_rdf2buffer_str_svcparams()
+   NE_PKG_CONFIG_MINVER(NE_LDNS, ldns, [1.8.2],
+     [CPPFLAGS="$CPPFLAGS $NE_LDNS_CFLAGS"
+      NEON_LIBS="$NEON_LIBS ${NE_LDNS_LIBS}"
+      NE_ENABLE_SUPPORT(LDNS, [ldns support enabled using ldns $NE_LDNS_VERSION])],
+     [if test "x$with_ldns" = "xyes"; then
+         AC_MSG_ERROR([ldns 1.8.2 or later is required for --with-ldns])
+      fi
+      NE_DISABLE_SUPPORT(LDNS, [ldns support not enabled])])
+fi
+])
 
 dnl Adds an --enable-warnings argument to configure to allow enabling
 dnl compiler warnings

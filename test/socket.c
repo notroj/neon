@@ -460,6 +460,27 @@ static int addr_canonical(void)
     return OK;
 }
 
+/* Service binding data is only available using NE_ADDR_HTTPS. */
+static int addr_data(void)
+{
+    ne_sock_addr *sa = ne_addr_resolve("127.0.0.1", 0);
+
+    ONN("could not resolve 127.0.0.1", ne_addr_result(sa));
+    ONN("no address", ne_addr_first(sa) == NULL);
+    ONN("service binding data for address",
+        ne_addr_getdata(sa, NE_ADDR_SVCB) != NULL);
+    ONN("TTL for address", ne_addr_ttl(sa) != 0);
+    ne_addr_destroy(sa);
+
+    sa = ne_addr_resolve("127.0.0.1", NE_ADDR_HTTPS);
+    ONN("HTTPS lookup of address succeeded", ne_addr_result(sa) == 0);
+    ONN("empty error string",
+        *ne_addr_error(sa, buffer, sizeof buffer) == '\0');
+    ne_addr_destroy(sa);
+
+    return OK;
+}
+
 static int addr_failures(void)
 {
     static const char *hosts[] = {
@@ -1970,6 +1991,7 @@ ne_test tests[] = {
     T(addr_connect),
     T(addr_peer),
     T(addr_canonical),
+    T(addr_data),
     T(addr_failures),
     T(read_close),
     T(peek_close),

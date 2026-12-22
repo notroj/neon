@@ -110,6 +110,9 @@ if test $NE_FLAG_SSL = yes; then
    if test "$OPENSSL" != "notfound"; then
      TESTS="$TESTS \$(SSL_TESTS)"
      HELPERS="$HELPERS \$(SSL_HELPERS)"
+     if test $NE_FLAG_LDNS = yes; then
+        TESTS="$TESTS \$(ECH_TESTS)"
+     fi
    else
      AC_MSG_WARN([no openssl binary in \$PATH: SSL tests disabled])
    fi

@@ -265,6 +265,15 @@ int ne_ssl_context_keypair(ne_ssl_context *ctx,
  * be destroyed by the caller.  */
 void ne_ssl_context_set_clicert(ne_ssl_context *ctx, const ne_ssl_client_cert *cc);
 
+/* Client mode: use TLS Encrypted Client Hello (ECH, RFC 9849) with the
+ * given ECHConfigList 'configs' of length 'len', for example taken from
+ * the HTTPS record for the server; see ne_addr_getdata(). If 'configs'
+ * is NULL, ECH is disabled. Returns zero on success, or non-zero if ECH
+ * is not supported, or 'configs' contains no usable configuration, in
+ * which case the context is not changed. */
+int ne_ssl_context_set_ech(ne_ssl_context *ctx,
+                           const unsigned char *configs, size_t len);
+
 /* Callback used to load a client certificate on demand.  If dncount
  * is > 0, the 'dnames' array dnames[0] through dnames[dncount-1]
  * gives the list of CA names which the server indicated were

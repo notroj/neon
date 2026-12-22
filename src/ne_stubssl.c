@@ -124,6 +124,12 @@ int ne_ssl_context_set_verify(ne_ssl_context *ctx,
 void ne_ssl_context_set_clicert(ne_ssl_context *ctx, const ne_ssl_client_cert *cc)
 {}
 
+int ne_ssl_context_set_ech(ne_ssl_context *ctx,
+                           const unsigned char *configs, size_t len)
+{
+    return -1;
+}
+
 void ne_ssl_context_set_flag(ne_ssl_context *ctx, int flag, int value) {}
 int ne_ssl_context_get_flag(ne_ssl_context *ctx, int flag) { return -1; }
 void ne_ssl_context_trustdefca(ne_ssl_context *ctx) {}

@@ -859,6 +859,13 @@ int ne_ssl_context_set_versions(ne_ssl_context *ctx, enum ne_ssl_protocol min,
 #endif
 }
 
+/* GnuTLS does not support ECH. */
+int ne_ssl_context_set_ech(ne_ssl_context *ctx,
+                           const unsigned char *configs, size_t len)
+{
+    return NE_SOCK_ERROR;
+}
+
 void ne_ssl_context_destroy(ne_ssl_context *ctx)
 {
     gnutls_certificate_free_credentials(ctx->cred);

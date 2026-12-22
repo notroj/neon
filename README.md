@@ -61,6 +61,7 @@ Third-party libraries are required for certain features:
 - _GSSAPI_ libraries from a Kerberos distribution for Negotiate authentication
 - _zlib_ for compressed response support (https://github.com/madler/zlib)
 - _libproxy_ for system proxy support (see https://github.com/libproxy/libproxy)
+- _ldns_ for looking up HTTPS records in DNS, needed for TLS Encrypted Client Hello along with OpenSSL 4.0 (https://nlnetlabs.nl/projects/ldns/)
 
 ~~~
 neon is Copyright (C) 1999-2026 Joe Orton

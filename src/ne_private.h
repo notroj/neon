@@ -134,6 +134,7 @@ struct ne_session_s {
 #ifdef NE_HAVE_SSL
     ne_ssl_certificate *server_cert;
     ne_ssl_context *ssl_context;
+    int ech_done; /* non-zero once the HTTPS record lookup is done. */
 
     /* Client cert provider callback: */
     ne_ssl_provide_fn ssl_provide_fn;
@@ -154,7 +155,13 @@ struct ne_session_s {
  * error. */
 typedef int (*ne_push_fn)(void *userdata, const char *buf, size_t count);
 
-/* Do the SSL negotiation. */
+#if defined(HAVE_ECH) && defined(NE_HAVE_LDNS)
+/* Defined if NE_SESSFLAG_TLS_ECH is supported. */
+#define NE__SESSION_ECH
+#endif
+
+/* Do the SSL negotiation.  Returns NE_RETRY if the negotiation failed
+ * but should be retried once using a new connection. */
 NE_PRIVATE int ne__negotiate_ssl(ne_session *sess);
 
 #endif /* HTTP_PRIVATE_H */

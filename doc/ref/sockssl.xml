@@ -119,7 +119,13 @@
     <title>Return value</title>
 
     <para><function>ne_sock_handshake</function> returns zero on success,
-    or non-zero on error.</para>
+    or non-zero on error. If <constant>NE_SOCK_RETRY</constant> is
+    returned, the server rejected use of Encrypted Client Hello, and
+    <parameter>ctx</parameter> has been updated to use the configuration
+    which the server provided, or to not use ECH if it provided none. The
+    caller should close the socket and try again using a new connection,
+    but should limit the number of retries. This is only returned if <xref
+    linkend="ne_ssl_context_set_ech"/> was used.</para>
 
     <para><function>ne_sock_sessid</function> returns zero on success,
     or non-zero on error.</para>

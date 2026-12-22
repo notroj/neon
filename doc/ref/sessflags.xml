@@ -112,6 +112,20 @@
 	      later</simpara>
 	    </listitem>
 	  </varlistentry>
+	  <varlistentry>
+            <term><constant>NE_SESSFLAG_TLS_ECH</constant> (default off)</term>
+	    <listitem>
+	      <simpara>enable this flag to use the TLS Encrypted Client
+	      Hello extension if a usable configuration is found in the
+	      HTTPS record for the server in DNS. If there is none, or
+	      if a proxy server or address list is used, or if the
+	      server securely disables ECH, the connection is made
+	      without ECH. The flag is only supported if &neon; is
+	      built with OpenSSL 4.0 or later and
+	      <literal>ldns</literal>. It must be set before the first
+	      request is sent</simpara>
+	    </listitem>
+	  </varlistentry>
         </variablelist>
   </refsect1>
 
@@ -121,6 +135,13 @@
     <para>The <function>ne_get_session_flag</function> function
     returns zero if a flag is disabled, less than zero if the flag is
     not supported, or greater than zero if the flag is enabled.</para>
+  </refsect1>
+
+  <refsect1>
+    <title>History</title>
+
+    <para><constant>NE_SESSFLAG_TLS_ECH</constant> is available in
+    &neon; 0.39.0 and later.</para>
   </refsect1>
 
   <refsect1>
