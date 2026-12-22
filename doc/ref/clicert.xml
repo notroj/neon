@@ -80,8 +80,11 @@
     <function>ne_ssl_clicert_import</function> function reads a client
     certificate from a memory buffer using the PKCS#12 format. The
     <function>ne_ssl_clicert_fromuri</function> function loads a
-    client certificate from a URI. URI schemes supported are defined
-    by the SSL/TLS toolkit, and may include <ulink url="https://www.rfc-editor.org/rfc/rfc7512.html">PKCS#11 URIs</ulink>.</para>
+    client certificate from a URI. Any type of URI supported by the
+    SSL/TLS toolkit can be used, which may include <ulink url="https://www.rfc-editor.org/rfc/rfc7512.html">PKCS#11 URIs</ulink>.
+    If a password is needed to use the private key - for example, the
+    PIN for a PKCS#11 token - the object is returned in the
+    <emphasis>encrypted</emphasis> state.</para>
 
     <para>A <type>ne_ssl_client_cert</type> object represents both a
     client certificate and the associated private key; the term
@@ -128,11 +131,15 @@
     <function>ne_ssl_clicert_import</function> and
     <function>ne_ssl_clicert_fromuri</function> all return a client
     certificate object, or &null; if the certificate could not be
-    read/imported.  <function>ne_ssl_clicert_encrypted</function>
+    read/imported; on failure, <function>ne_ssl_clicert_fromuri</function>
+    sets <varname>errno</varname>, which may be <literal>ENOTSUP</literal>
+    if the URI type is not supported.  <function>ne_ssl_clicert_encrypted</function>
     returns zero if the object is in the decrypted state, or non-zero
     if it is in the encrypted
     state. <function>ne_ssl_clicert_name</function> returns a
-    &nul;-terminated friendly name string, or &null;.
+    &nul;-terminated friendly name string, or &null;; for an object
+    loaded from a URI, the URI is returned if no friendly name is
+    available.
     <function>ne_ssl_clicert_owner</function> returns a certificate
     object.</para>
 
@@ -168,7 +175,8 @@ ne_ssl_set_clicert(sess, ccert);
 
     <para><function>ne_ssl_clicert_import</function> was added in
     &neon; 0.30.0. <function>ne_ssl_clicert_fromuri</function> was
-    added in &neon; 0.35.0.</para>
+    added in &neon; 0.35.0, and is supported with GnuTLS in &neon;
+    0.38.0 and later.</para>
   </refsect1>
 
   <refsect1>

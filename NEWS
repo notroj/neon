@@ -1,4 +1,6 @@
 Changes in release 0.38.0:
+* New interfaces and features:
+ - ne_ssl.h: ne_ssl_clicert_fromuri() is now supported with GnuTLS
 * Bug fixes:
  - fix memory leak for each handshake using a client certificate
    with GnuTLS

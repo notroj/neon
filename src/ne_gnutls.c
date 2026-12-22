@@ -35,6 +35,10 @@
 #include <gnutls/gnutls.h>
 #include <gnutls/crypto.h>
 #include <gnutls/pkcs12.h>
+#ifdef HAVE_GNUTLS_PRIVKEY_IMPORT_URL
+#include <gnutls/pkcs11.h>
+#include <gnutls/urls.h>
+#endif
 
 #ifdef NE_HAVE_TS_SSL
 #include <errno.h>
@@ -88,6 +92,12 @@ struct ne_ssl_client_cert_s {
     ne_ssl_certificate cert;
     gnutls_x509_privkey_t pkey;
     char *friendly_name;
+    /* For an object created by ne_ssl_clicert_fromuri(): the URI, the
+     * PIN (or NULL), and whether a PIN has been requested. The private
+     * key for a URI can't be copied, so 'pkey' is NULL and each object
+     * imports its own 'hs_pkey' from the URI. */
+    char *uri, *pin;
+    int pin_asked;
 #ifdef HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2
     /* The private key and cert as passed to GnuTLS in a handshake.
      * These are not freed by GnuTLS, so are created when first needed
@@ -341,6 +351,8 @@ int ne_ssl_dname_cmp(const ne_ssl_dname *dn1, const ne_ssl_dname *dn2)
 void ne_ssl_clicert_free(ne_ssl_client_cert *cc)
 {
 #ifdef HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2
+    /* This closes the session with (and so logs out of) a PKCS#11
+     * token. */
     if (cc->hs_pkey) gnutls_privkey_deinit(cc->hs_pkey);
     if (cc->hs_pcert) {
         gnutls_pcert_deinit(cc->hs_pcert);
@@ -355,6 +367,11 @@ void ne_ssl_clicert_free(ne_ssl_client_cert *cc)
         if (cc->cert.subject) gnutls_x509_crt_deinit(cc->cert.subject);
     }
     if (cc->friendly_name) ne_free(cc->friendly_name);
+    if (cc->uri) ne_free(cc->uri);
+    if (cc->pin) {
+        ne__strzero(cc->pin, strlen(cc->pin));
+        ne_free(cc->pin);
+    }
     ne_free(cc);
 }
 
@@ -519,6 +536,10 @@ ne_ssl_client_cert *ne_ssl_clicert_copy(const ne_ssl_client_cert *cc)
         newcc->sign_ud = cc->sign_ud;
 #endif
     }
+    else if (cc->uri) {
+        newcc->uri = ne_strdup(cc->uri);
+        if (cc->pin) newcc->pin = ne_strdup(cc->pin);
+    }
     else {
         ret = gnutls_x509_privkey_init(&newcc->pkey);
         if (ret != 0) goto dup_error;
@@ -536,11 +557,36 @@ ne_ssl_client_cert *ne_ssl_clicert_copy(const ne_ssl_client_cert *cc)
     return newcc;
 
 dup_error:
-    if (newcc->pkey) gnutls_x509_privkey_deinit(newcc->pkey);
-    if (newcc->cert.subject) gnutls_x509_crt_deinit(newcc->cert.subject);
-    ne_free(newcc);
+    ne_ssl_clicert_free(newcc);
     return NULL;
 }    
+
+#if defined(HAVE_GNUTLS_PRIVKEY_IMPORT_URL) \
+    && defined(HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2)
+/* PIN callback for a clicert loaded from a URL. The PIN is offered
+ * only once per operation, since repeating an incorrect PIN could
+ * lock the token. */
+static int clicert_pin(void *userdata, int attempt, const char *token_url,
+                       const char *token_label, unsigned int flags,
+                       char *pin, size_t pin_max)
+{
+    ne_ssl_client_cert *cc = userdata;
+
+    NE_DEBUG(NE_DBG_SSL, "ssl: PIN requested for token '%s', attempt %d, "
+             "flags %u.\n", token_label ? token_label : "(none)", attempt,
+             flags);
+
+    cc->pin_asked = 1;
+
+    if (cc->pin == NULL || attempt > 0 || (flags & GNUTLS_PIN_WRONG) != 0
+        || strlen(cc->pin) >= pin_max) {
+        return -1;
+    }
+
+    strcpy(pin, cc->pin);
+    return 0;
+}
+#endif
 
 #ifdef HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2
 /* Import the private key for 'cc' into 'pkey', returning zero on
@@ -548,6 +594,12 @@ dup_error:
 static int clicert_import_privkey(ne_ssl_client_cert *cc,
                                   gnutls_privkey_t pkey)
 {
+#ifdef HAVE_GNUTLS_PRIVKEY_IMPORT_URL
+    if (cc->uri) {
+        gnutls_privkey_set_pin_function(pkey, clicert_pin, cc);
+        return gnutls_privkey_import_url(pkey, cc->uri, 0);
+    }
+#endif
 #ifdef HAVE_GNUTLS_PRIVKEY_IMPORT_EXT
     if (cc->sign_func) {
         int algo = gnutls_x509_crt_get_pk_algorithm(cc->cert.subject, NULL);
@@ -672,7 +724,7 @@ static int provide_client_cert(gnutls_session_t session,
         gnutls_certificate_type_t type = gnutls_certificate_type_get(session);
         ne_ssl_client_cert *cc = ctx->client_cert;
 
-        if (type == GNUTLS_CRT_X509 && (cc->pkey || cc->keyless)) {
+        if (type == GNUTLS_CRT_X509 && (cc->pkey || cc->keyless || cc->uri)) {
 #ifdef HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2
             int ret = clicert_handshake_init(cc);
 
@@ -1286,12 +1338,100 @@ ne_ssl_client_cert *ne_ssl_clicert_import(const unsigned char *buffer, size_t bu
     }
 }
 
+#if defined(HAVE_GNUTLS_PRIVKEY_IMPORT_URL) \
+    && defined(HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2)
+
+/* Load the cert and check the private key is usable for 'cc' from the
+ * URL, using the PIN if non-NULL. Returns zero on success, with 'cc'
+ * left in the encrypted state if a PIN is needed and 'pin' is NULL;
+ * or an errno value on failure, leaving 'cc' unmodified. */
+static int clicert_url_load(ne_ssl_client_cert *cc, const char *pin)
+{
+    gnutls_x509_crt_t cert;
+    gnutls_privkey_t pkey;
+    int ret;
+
+    if (gnutls_x509_crt_init(&cert) != 0) {
+        return ENOMEM;
+    }
+
+    /* Borrow the caller's PIN for the callback. */
+    cc->pin = (char *)pin;
+    cc->pin_asked = 0;
+
+    gnutls_x509_crt_set_pin_function(cert, clicert_pin, cc);
+
+    /* The cert is usually readable without logging in to the token,
+     * avoid using the PIN if so. */
+    ret = gnutls_x509_crt_import_url(cert, cc->uri, 0);
+    if (ret) {
+        ret = gnutls_x509_crt_import_url(cert, cc->uri,
+                                         GNUTLS_PKCS11_OBJ_FLAG_LOGIN);
+    }
+    NE_DEBUG(NE_DBG_SSL, "ssl: Certificate import from URL: %s\n",
+             gnutls_strerror(ret));
+
+    if (ret == 0 && (ret = gnutls_privkey_init(&pkey)) == 0) {
+        ret = clicert_import_privkey(cc, pkey);
+        NE_DEBUG(NE_DBG_SSL, "ssl: Private key import from URL: %s\n",
+                 gnutls_strerror(ret));
+        gnutls_privkey_deinit(pkey);
+    }
+
+    cc->pin = NULL;
+
+    if (ret == 0) {
+        populate_cert(&cc->cert, cert);
+        if (pin) cc->pin = ne_strdup(pin);
+        cc->decrypted = 1;
+        return 0;
+    }
+
+    gnutls_x509_crt_deinit(cert);
+
+    /* If a PIN was needed, it is either missing or wrong; otherwise,
+     * there is no usable cert and key at this URL. */
+    if (cc->pin_asked) {
+        return pin ? EACCES : 0;
+    }
+
+    return ENOENT;
+}
+
+ne_ssl_client_cert *ne_ssl_clicert_fromuri(const char *uri,
+                                           unsigned int flags)
+{
+    ne_ssl_client_cert *cc;
+    int errnum;
+
+    if (!gnutls_url_is_supported(uri)) {
+        errno = ENOTSUP;
+        return NULL;
+    }
+
+    cc = ne_calloc(sizeof *cc);
+    cc->uri = ne_strdup(uri);
+
+    if ((errnum = clicert_url_load(cc, NULL)) != 0) {
+        ne_free(cc->uri);
+        ne_free(cc);
+        errno = errnum;
+        return NULL;
+    }
+
+    return cc;
+}
+
+#else
+
 ne_ssl_client_cert *ne_ssl_clicert_fromuri(const char *uri,
                                            unsigned int flags)
 {
     errno = ENOTSUP;
     return NULL;
 }
+
+#endif
 
 #ifdef HAVE_GNUTLS_PRIVKEY_IMPORT_EXT
 ne_ssl_client_cert *ne__ssl_clicert_exkey_import(const unsigned char *der, size_t der_len,
@@ -1333,6 +1473,13 @@ int ne_ssl_clicert_decrypt(ne_ssl_client_cert *cc, const char *password)
     gnutls_x509_crt_t cert = NULL;
     gnutls_x509_privkey_t pkey = NULL;
 
+#if defined(HAVE_GNUTLS_PRIVKEY_IMPORT_URL) \
+    && defined(HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2)
+    if (cc->uri) {
+        return clicert_url_load(cc, password) ? -1 : 0;
+    }
+#endif
+
     if (gnutls_pkcs12_verify_mac(cc->p12, password) != 0) {
         return -1;
     }        
@@ -1362,7 +1509,7 @@ const ne_ssl_certificate *ne_ssl_clicert_owner(const ne_ssl_client_cert *cc)
 
 const char *ne_ssl_clicert_name(const ne_ssl_client_cert *ccert)
 {
-    return ccert->friendly_name;
+    return ccert->friendly_name ? ccert->friendly_name : ccert->uri;
 }
 
 ne_ssl_certificate *ne_ssl_cert_read(const char *filename)

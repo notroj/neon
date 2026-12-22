@@ -2013,37 +2013,140 @@ static int notifier(void)
 
 #define TEST_URI "./enclient.pem"
 
-static int clicert_uri(void)
+/* Load a client cert from a URI, returning SKIP if URIs are not
+ * supported, or not for files, which is the case with GnuTLS. */
+static int load_clicert_uri(const char *uri, ne_ssl_client_cert **cc)
+{
+    *cc = ne_ssl_clicert_fromuri(uri, 0);
+    if (*cc == NULL && errno == ENOTSUP) {
+        t_context("client certificate URI support not available for %s", uri);
+        return SKIP;
+    }
+    ONV(*cc == NULL, ("could not load client certificate URI %s: %s",
+                      uri, strerror(errno)));
+    return OK;
+}
+
+/* Use the (decrypted) clicert for a request against a server which
+ * requires one; destroys cc. */
+static int use_clicert(ne_ssl_client_cert *cc, int copy)
 {
     ne_session *sess;
     struct ssl_server_args args = {SERVER_CERT, NULL};
-    ne_ssl_client_cert *cc;
 
     args.require_cc = 1;
 
-    cc = ne_ssl_clicert_fromuri(TEST_URI, 0);
-    if (!cc && errno == ENOTSUP) {
-        t_context("client certificate URI support not available");
-        return SKIP;
-    }
-    ONV(!cc, ("could not load client certificate URI %s: %s",
-              TEST_URI, strerror(errno)));
-
-    ONN("cc not in encrypted state", !ne_ssl_clicert_encrypted(cc));
-    ONN("successful decrypt with bad password",
-        ne_ssl_clicert_decrypt(cc, "not-the-password") == 0);
-    ONN("unsuccessful decrypt with good password",
-        ne_ssl_clicert_decrypt(cc, P12_PASSPHRASE) != 0);
-
     CALL(make_ssl_session(&sess, "localhost", ssl_server, &args));
 
+    if (copy) {
+        ne_ssl_client_cert *cc2 = ne_ssl_clicert_copy(cc);
+
+        ONN("could not copy clicert", cc2 == NULL);
+        ne_ssl_clicert_free(cc);
+        cc = cc2;
+    }
+
     ne_ssl_set_clicert(sess, cc);
+    /* The session must not depend on the caller's object. */
+    ne_ssl_clicert_free(cc);
 
     CALL(load_and_trust_cert(sess, CA_CERT));
     ONREQ(any_request(sess, "/foo"));
 
-    ne_ssl_clicert_free(cc);
     return destroy_and_wait(sess);
+}
+
+static int clicert_uri(void)
+{
+    ne_ssl_client_cert *cc;
+
+    CALL(load_clicert_uri(TEST_URI, &cc));
+
+    ONN("cc not in encrypted state", !ne_ssl_clicert_encrypted(cc));
+    ONN("successful decrypt with bad password",
+        ne_ssl_clicert_decrypt(cc, "not-the-password") == 0);
+    ONN("cc decrypted after failed decrypt", !ne_ssl_clicert_encrypted(cc));
+    ONN("unsuccessful decrypt with good password",
+        ne_ssl_clicert_decrypt(cc, P12_PASSPHRASE) != 0);
+    ONN("cc still in encrypted state", ne_ssl_clicert_encrypted(cc));
+    ONN("no owner identity for clicert",
+        ne_ssl_cert_identity(ne_ssl_clicert_owner(cc)) == NULL);
+
+    return use_clicert(cc, 0);
+}
+
+/* As above, using a copy of the decrypted clicert. */
+static int clicert_uri_copy(void)
+{
+    ne_ssl_client_cert *cc;
+
+    CALL(load_clicert_uri(TEST_URI, &cc));
+    ONN("unsuccessful decrypt with good password",
+        ne_ssl_clicert_decrypt(cc, P12_PASSPHRASE) != 0);
+
+    return use_clicert(cc, 1);
+}
+
+/* A URI with an unencrypted private key must load directly in the
+ * decrypted state. */
+static int clicert_uri_unenc(void)
+{
+    ne_ssl_client_cert *cc;
+
+    CALL(load_clicert_uri("./clientp.pem", &cc));
+    ONN("cc in encrypted state", ne_ssl_clicert_encrypted(cc));
+    ONN("no owner identity for clicert",
+        ne_ssl_cert_identity(ne_ssl_clicert_owner(cc)) == NULL);
+
+    return use_clicert(cc, 0);
+}
+
+/* URIs which can't give a usable client cert. */
+static int clicert_uri_fail(void)
+{
+    static const char *const uris[] = {
+        "./nonesuch.pem",   /* missing */
+        "./client.cert",    /* cert without a key */
+        "./client.key",     /* key without a cert */
+        "./Makefile",       /* neither */
+        "nonesuch-scheme:foo",
+        "pkcs11:token=neon-no-such-token;object=nonesuch",
+#ifdef HAVE_GNUTLS
+        /* PEM files are not supported via URIs with GnuTLS. */
+        "./clientp.pem",
+        "file:clientp.pem",
+        TEST_URI,
+#endif
+    };
+    size_t n;
+
+    for (n = 0; n < sizeof(uris)/sizeof(uris[0]); n++) {
+        ne_ssl_client_cert *cc;
+
+        errno = 0;
+        cc = ne_ssl_clicert_fromuri(uris[n], 0);
+        if (cc == NULL) {
+            ONV(errno == 0, ("errno not set for failure with %s", uris[n]));
+            continue;
+        }
+
+#ifdef HAVE_GNUTLS
+        ONV(strncmp(uris[n], "pkcs11:", 7) != 0,
+            ("got clicert for unsupported URI %s", uris[n]));
+#endif
+
+        /* The clicert may be returned if a cert was found, so long as
+         * it's left in the encrypted state and can't be decrypted. */
+        ONV(!ne_ssl_clicert_encrypted(cc),
+            ("got decrypted clicert for %s", uris[n]));
+        ONV(ne_ssl_clicert_decrypt(cc, P12_PASSPHRASE) == 0,
+            ("decrypted clicert for %s", uris[n]));
+        ONV(!ne_ssl_clicert_encrypted(cc),
+            ("clicert for %s decrypted after failure", uris[n]));
+        ne_ssl_clicert_free(cc);
+    }
+
+    return OK;
 }
 
 /* TODO: code paths still to test in cert verification:
@@ -2151,6 +2254,9 @@ ne_test tests[] = {
 #endif
     T(notifier),
     T(clicert_uri),
+    T(clicert_uri_copy),
+    T(clicert_uri_unenc),
+    T(clicert_uri_fail),
 
     T(NULL) 
 };
