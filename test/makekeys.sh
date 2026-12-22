@@ -269,3 +269,89 @@ if [ ${CERTUTIL} != "notfound" -a ${PK12UTIL} != "notfound" ]; then
 
   rm -f nssdb.pw
 fi
+
+### SoftHSM token initialization, for testing PKCS#11 URIs. The token
+### is only usable via softhsm2.conf, which run.sh uses if present;
+### failure here is not fatal, the tests are skipped without it.
+### p11tool is used to write the objects: softhsm2-util can't import
+### certs before 2.7, nor set CKA_ALWAYS_AUTHENTICATE.
+SOFTHSM2_UTIL=@SOFTHSM2_UTIL@
+P11TOOL=@P11TOOL@
+
+rm -rf softhsm softhsm2.conf openssl-p11.conf
+
+if [ ${SOFTHSM2_UTIL} != "notfound" -a ${P11TOOL} != "notfound" ]; then
+  mkdir softhsm
+
+  cat > softhsm2.conf <<EOF
+directories.tokendir = `pwd`/softhsm
+objectstore.backend = file
+log.level = ERROR
+EOF
+  SOFTHSM2_CONF=`pwd`/softhsm2.conf
+  export SOFTHSM2_CONF
+
+  P11TOKEN=pkcs11:token=neon-test
+  P11WRITE="${P11TOOL} --batch --login --set-pin foobar --write"
+
+  # "client-auth" is a second copy of the key marked
+  # CKA_ALWAYS_AUTHENTICATE, as used by some hardware tokens: the PIN
+  # must be given again for every signature.
+  ${SOFTHSM2_UTIL} --init-token --free --label neon-test \
+                   --so-pin foobar --pin foobar && \
+    ${OPENSSL} pkcs8 -topk8 -nocrypt -in client.key -out client.p8 && \
+    ${OPENSSL} x509 -in client.cert -out p11client.cert && \
+    ${OPENSSL} x509 -in client.cert -noout -pubkey -out client.pub && \
+    ${P11WRITE} --label client --id 01 --load-privkey client.p8 \
+                ${P11TOKEN} && \
+    ${P11WRITE} --label client --id 01 --load-certificate p11client.cert \
+                --no-mark-private ${P11TOKEN} && \
+    ${P11WRITE} --label client --id 01 --load-pubkey client.pub \
+                --no-mark-private ${P11TOKEN} && \
+    ${P11WRITE} --label client-auth --id 02 --load-privkey client.p8 \
+                --mark-always-authenticate ${P11TOKEN} && \
+    ${P11WRITE} --label client-auth --id 02 --load-certificate p11client.cert \
+                --no-mark-private ${P11TOKEN} && \
+    ${P11WRITE} --label client-auth --id 02 --load-pubkey client.pub \
+                --no-mark-private ${P11TOKEN} || \
+    rm -rf softhsm softhsm2.conf
+
+  ### OpenSSL configuration to use the token via pkcs11-provider, if
+  ### that is installed; used by run.sh if present.
+  P11PROV=`${OPENSSL} version -m 2>/dev/null | sed -n 's/^MODULESDIR: "\(.*\)"$/\1/p'`/pkcs11.so
+  P11MOD=
+  for f in /usr/lib/softhsm /usr/lib64/pkcs11 /usr/lib64/softhsm \
+           /usr/lib/pkcs11 /usr/local/lib/softhsm; do
+    if [ -z "${P11MOD}" -a -f $f/libsofthsm2.so ]; then
+      P11MOD=$f/libsofthsm2.so
+    fi
+  done
+
+  # The module must be loaded "early": otherwise, if a TLS handshake
+  # is done before the token is first used, OpenSSL caches the lack
+  # of any signature algorithms from the provider. PINs are cached
+  # since the provider can't otherwise get the PIN during a handshake
+  # for the always-authenticate key.
+  if [ -f softhsm2.conf -a -f "${P11PROV}" -a -n "${P11MOD}" ]; then
+    cat > openssl-p11.conf <<EOF
+openssl_conf = openssl_init
+
+[openssl_init]
+providers = providers
+
+[providers]
+default = default_provider
+pkcs11 = pkcs11_provider
+
+[default_provider]
+activate = 1
+
+[pkcs11_provider]
+module = ${P11PROV}
+pkcs11-module-path = ${P11MOD}
+pkcs11-module-load-behavior = early
+pkcs11-module-cache-pins = cache
+activate = 1
+EOF
+  fi
+fi

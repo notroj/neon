@@ -17,6 +17,16 @@ export MALLOC_CHECK_ MALLOC_PERTURB_
 # for a VPATH build.
 export GNUTLS_SYSTEM_PRIORITY_FILE=${SRCDIR:-$PWD}/neon.prio
 
+# Use the SoftHSM token created by makekeys, if any, for PKCS#11.
+if test -f softhsm2.conf; then
+    export SOFTHSM2_CONF=$PWD/softhsm2.conf
+fi
+
+# Likewise the OpenSSL configuration to use that token.
+if test -f openssl-p11.conf; then
+    export OPENSSL_CONF=$PWD/openssl-p11.conf
+fi
+
 export TEST_QUIET=${TEST_QUIET:-1}
 KEEP_GOING=${KEEP_GOING:-0}
 

@@ -22,6 +22,11 @@
 /twooh7
 /ca
 /ca-stamp
+/softhsm
+/softhsm2.conf
+/client.p8
+/client.pub
+/openssl-p11.conf
 /ssigned.pem
 /wildcard.*
 /*.cert

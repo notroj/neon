@@ -66,7 +66,7 @@ all: $(TESTS)
 clean:
 	rm -f $(TESTS) $(HELPERS) *.o *.lo common/*.o common/*.lo libtest.*a *.log
 	rm -f *.gc* *.da *.bb* common/*.bb* common/*.gc* common/*.da
-	rm -rf ca ca2 .libs nssdb*
+	rm -rf ca ca2 .libs nssdb* softhsm softhsm2.conf client.p8 client.pub openssl-p11.conf
 	rm -f ca-stamp client.key *.csr ssigned.pem wrongcn.pem \
 	   server.cert client.cert *.p12 *.cert sparse.bin
 

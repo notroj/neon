@@ -116,6 +116,8 @@ if test $NE_FLAG_SSL = yes; then
 
    AC_PATH_PROG(CERTUTIL, certutil, notfound)
    AC_PATH_PROG(PK12UTIL, pk12util, notfound)
+   AC_PATH_PROG(SOFTHSM2_UTIL, softhsm2-util, notfound)
+   AC_PATH_PROG(P11TOOL, p11tool, notfound)
 fi
 if test $NE_FLAG_ZLIB = yes; then
    TESTS="$TESTS \$(ZLIB_TESTS)"
