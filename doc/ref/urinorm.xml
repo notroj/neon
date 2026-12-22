@@ -1,0 +1,145 @@
+<refentry id="refurinorm">
+
+  <refmeta>
+    <refentrytitle>ne_uri_normalize</refentrytitle>
+    <manvolnum>3</manvolnum>
+  </refmeta>
+
+  <refnamediv>
+    <refname id="ne_uri_normalize">ne_uri_normalize</refname>
+    <refpurpose>normalize a URI structure</refpurpose>
+  </refnamediv>
+
+  <refsynopsisdiv>
+
+    <funcsynopsis>
+
+      <funcsynopsisinfo>#include &lt;ne_uri.h&gt;</funcsynopsisinfo>
+
+      <funcprototype>
+        <funcdef>ne_uri *<function>ne_uri_normalize</function></funcdef>
+        <paramdef>ne_uri *<parameter>dest</parameter></paramdef>
+        <paramdef>const ne_uri *<parameter>src</parameter></paramdef>
+        <paramdef>unsigned int <parameter>flags</parameter></paramdef>
+      </funcprototype>
+
+    </funcsynopsis>
+
+  </refsynopsisdiv>
+
+  <refsect1>
+    <title>Description</title>
+
+    <para>The <function>ne_uri_normalize</function> function copies
+    the URI structure <parameter>src</parameter> to
+    <parameter>dest</parameter>, applying the normalizations selected
+    by <parameter>flags</parameter>. Any existing content of
+    <parameter>dest</parameter> is overwritten, and it must not be the
+    same structure as <parameter>src</parameter>, which is not
+    modified. The <function>ne_uri_free</function> function can be
+    used to free <parameter>dest</parameter> after use.</para>
+
+    <para>The <parameter>flags</parameter> argument is a bitwise OR of
+    any of the following values, which select the types of
+    normalization described in RFC 3986 section 6.2 except where
+    noted:</para>
+
+    <variablelist>
+      <varlistentry><term><constant>NE_URI_NORM_CASE</constant></term>
+      <listitem><para>Convert the scheme and host to lower-case, and
+      the hexadecimal digits in any percent-encoded sequence to
+      upper-case.</para></listitem></varlistentry>
+
+      <varlistentry><term><constant>NE_URI_NORM_PCT</constant></term>
+      <listitem><para>Decode any percent-encoded character in the
+      <quote>unreserved</quote> set: letters, digits, and any of
+      <literal>-._~</literal>.</para></listitem></varlistentry>
+
+      <varlistentry><term><constant>NE_URI_NORM_DOTS</constant></term>
+      <listitem><para>Decode any percent-encoded <literal>.</literal> in
+      the path, and then remove <literal>.</literal> and
+      <literal>..</literal> segments. Segments are not removed from a
+      relative reference with a relative path; use
+      <function>ne_uri_resolve</function> to resolve it
+      first.</para></listitem></varlistentry>
+
+      <varlistentry><term><constant>NE_URI_NORM_SCHEME</constant></term>
+      <listitem><para>For the <literal>http</literal> and
+      <literal>https</literal> schemes, set the port to zero if it is
+      the default for the scheme, and replace an empty path with
+      <literal>/</literal>.</para></listitem></varlistentry>
+
+      <varlistentry><term><constant>NE_URI_NORM_PCHAR</constant></term>
+      <listitem><para>Decode any percent-encoded character in the path
+      which is <quote>reserved</quote> but can be used unencoded
+      within a path segment: any of
+      <literal>!$&amp;'()*+,;=:@</literal>. This is not a
+      normalization allowed by RFC 3986: the result is not equivalent
+      to the original URI, although many servers treat it as
+      such.</para></listitem></varlistentry>
+    </variablelist>
+
+    <para>The following combinations are also defined:</para>
+
+    <variablelist>
+      <varlistentry><term><constant>NE_URI_NORM_SYNTAX</constant></term>
+      <listitem><para>All syntax-based normalization:
+      <constant>NE_URI_NORM_CASE</constant>,
+      <constant>NE_URI_NORM_PCT</constant> and
+      <constant>NE_URI_NORM_DOTS</constant>.</para></listitem></varlistentry>
+
+      <varlistentry><term><constant>NE_URI_NORM_RFC</constant></term>
+      <listitem><para>As <constant>NE_URI_NORM_SYNTAX</constant>, with
+      the addition of
+      <constant>NE_URI_NORM_SCHEME</constant>. The
+      <function>ne_uri_cmp</function> function compares URIs using
+      this normalization.</para></listitem></varlistentry>
+    </variablelist>
+
+    <para>A percent-encoded forward slash (<literal>%2F</literal>) is
+    never decoded. If a component of the URI contains any invalid
+    percent-encoding, all percent-encoding and any dot segments in
+    that component are left unchanged. Dot segments are also left in
+    place if removing them from a URI with no host would give a path
+    beginning with <literal>//</literal>.</para>
+
+  </refsect1>
+
+  <refsect1>
+    <title>Return value</title>
+
+    <para><function>ne_uri_normalize</function> returns
+    <parameter>dest</parameter>.</para>
+
+  </refsect1>
+
+  <refsect1>
+    <title>Examples</title>
+
+    <para>Normalize a URI, giving
+    <literal>http://example.com/~fred</literal>:</para>
+
+    <programlisting>ne_uri uri, norm;
+
+if (ne_uri_parse("HTTP://Example.COM:80/foo/../%7Efred", &amp;uri) == 0) {
+    char *str;
+
+    ne_uri_normalize(&amp;norm, &amp;uri, NE_URI_NORM_RFC);
+    str = ne_uri_unparse(&amp;norm);
+    printf("%s\n", str);
+    ne_free(str);
+    ne_uri_free(&amp;norm);
+}
+ne_uri_free(&amp;uri);</programlisting>
+
+  </refsect1>
+
+  <refsect1>
+    <title>History</title>
+
+    <para>The <function>ne_uri_normalize</function> function is
+    available in &neon; 0.38.0 and later.</para>
+
+  </refsect1>
+
+</refentry>

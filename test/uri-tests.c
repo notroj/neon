@@ -161,6 +161,18 @@ static int compares(void)
     ON(ne_path_compare("/fish/", "/food") == 0);
     ON(ne_path_compare(alpha, alpha) != 0);
     ON(ne_path_compare("/a/b/c/d", "/a/b/c/") == 0);
+
+    /* Percent-encoding differences, see issues #176 and #181. */
+    ON(ne_path_compare("/aa%27s%20b/", "/aa's%20b/") != 0);
+    ON(ne_path_compare("/aa's%20b", "/aa%27s%20b/") != 0);
+    ON(ne_path_compare("/a%23b%3a2", "/a%23b:2") != 0);
+    ON(ne_path_compare("/%7Ea", "/~a") != 0);
+    ON(ne_path_compare("/a%2fb", "/a%2Fb") != 0);
+    ON(ne_path_compare("/a%2Fb", "/a/b") == 0);
+    ON(ne_path_compare("/a%2F", "/a") == 0);
+    ON(ne_path_compare("/a%3Fb", "/a?b") == 0);
+    ON(ne_path_compare("/a%2527b", "/a%27b") == 0);
+    ON(ne_path_compare("/a%", "/a") == 0);
     return OK;
 }
 
@@ -177,6 +189,13 @@ static int cmp(void)
         { "HTTP://example.com/alpha", "http://example.com/alpha" },
         { "http://example.com/", "http://example.com" },
         { "http://Example.Com/", "http://example.com" },
+        { "http://example.com:80/", "http://example.com/" },
+        { "https://example.com:443/", "https://example.com" },
+        { "http://example.com/%7Ealpha", "http://example.com/~alpha" },
+        { "http://example.com/a%2fb", "http://example.com/a%2Fb" },
+        { "http://example.com/a/%2E%2e/b", "http://example.com/b" },
+        { "http://%65xample.com/?%61", "http://example.com/?a" },
+        { "http://[fe80::1%25eth0]/", "http://[FE80::1%25eth0]/" },
         { NULL, NULL}
     }, diff[] = {
         { "http://example.com/alpha", "http://example.com/beta" },
@@ -191,6 +210,13 @@ static int cmp(void)
         { "http://example.com/alpha#bar", "http://example.com/alpha#foo" },
         { "http://example.com/alpha", "//example.com/alpha" },
         { "http://example.com/alpha", "///alpha" },
+        { "http://example.com:443/", "http://example.com/" },
+        { "http://example.com/a%2Fb", "http://example.com/a/b" },
+        { "http://example.com/a%27b", "http://example.com/a'b" },
+        { "http://example.com/?a%26b", "http://example.com/?a&b" },
+        { "http://example.com/%257E", "http://example.com/%7E" },
+        { "//example.com:80/", "//example.com/" },
+        { "../alpha", "alpha" },
         { NULL, NULL}
     };
     size_t n;
@@ -254,6 +280,11 @@ static int children(void)
     ON(ne_path_childof("/a/", "/a/b") == 0);
     ON(ne_path_childof("/aa/b/c", "/a/b/c/d/e") != 0);
     ON(ne_path_childof("////", "/a") != 0);
+    ON(ne_path_childof("/a%27b/", "/a'b/c") == 0);
+    ON(ne_path_childof("/a'b/", "/a%27b/c") == 0);
+    ON(ne_path_childof("/a%27b/", "/a'b/") != 0);
+    ON(ne_path_childof("/a'b/", "/a%27b/") != 0);
+    ON(ne_path_childof("/a/", "/a%2Fb") != 0);
     return OK;
 }
 
@@ -578,6 +609,139 @@ static int copy(void)
     return OK;
 }
 
+static int normalize(void)
+{
+    static const struct {
+        const char *uri, *expect;
+        unsigned int flags;
+    } ts[] = {
+        { "HTTP://EX.com:81/%7e/./%2f", "HTTP://EX.com:81/%7e/./%2f", 0 },
+
+        /* Case. */
+        { "HTTP://EX.com/A%2fb%7e?Q%2f#F%2f",
+          "http://ex.com/A%2Fb%7E?Q%2F#F%2F",
+          NE_URI_NORM_CASE },
+        { "http://Us%3a@Ex%c3%aa/", "http://Us%3A@ex%C3%AA/", NE_URI_NORM_CASE },
+        /* The zone identifier is case-sensitive. */
+        { "http://[FE80::A%25Eth%2d0]/", "http://[fe80::a%25Eth%2d0]/",
+          NE_URI_NORM_RFC },
+
+        /* Percent-encoding. */
+        { "http://%45x/%41%2d%2E%5f%7e%30", "http://Ex/A-._~0", NE_URI_NORM_PCT },
+        { "http://%45x/", "http://ex/", NE_URI_NORM_PCT|NE_URI_NORM_CASE },
+        { "http://%7eu@x/?%7e#%7e", "http://~u@x/?~#~", NE_URI_NORM_PCT },
+        { "/%2f%3f%23%25%27%00%20", "/%2f%3f%23%25%27%00%20", NE_URI_NORM_PCT },
+        /* Must not decode twice. */
+        { "/%257e", "/%257e", NE_URI_NORM_RFC },
+        /* Invalid sequences: must not create a new valid one. */
+        { "/%%37e%2f", "/%%37e%2f", NE_URI_NORM_RFC|NE_URI_NORM_PCHAR },
+        { "/%7e%", "/%7e%", NE_URI_NORM_RFC },
+        { "/%7e%4", "/%7e%4", NE_URI_NORM_RFC },
+        { "/%7e%zz?%7e", "/%7e%zz?~", NE_URI_NORM_RFC },
+
+        /* Dot segments. */
+        { "http://x/a/./b/../c/..", "http://x/a/", NE_URI_NORM_DOTS },
+        { "http://x/../../a", "http://x/a", NE_URI_NORM_DOTS },
+        { "/a/../b", "/b", NE_URI_NORM_DOTS },
+        { "../a/./b", "../a/./b", NE_URI_NORM_DOTS },
+        { "", "", NE_URI_NORM_RFC },
+        { "http://x/a/%2e%2E/b%41", "http://x/b%41", NE_URI_NORM_DOTS },
+        { "/a/b/%2e%2e/../c", "/c", NE_URI_NORM_DOTS },
+        { "/a%2f../b/%2E", "/a%2F../b/", NE_URI_NORM_RFC },
+        { "http://x/a/%2e%2E/b", "http://x/b", NE_URI_NORM_SYNTAX },
+        /* Must not turn a path into an authority. */
+        { "/a/..//example.com/", "/a/..//example.com/", NE_URI_NORM_RFC },
+        { "foo:a/..//x/", "foo:a/..//x/", NE_URI_NORM_RFC },
+        { "http://x/a/..//b", "http://x//b", NE_URI_NORM_RFC },
+        /* Must not remove an invalid sequence, making the rest valid. */
+        { "/a%zz/../%41", "/a%zz/../%41", NE_URI_NORM_RFC },
+
+        /* Scheme. */
+        { "http://x:80", "http://x/", NE_URI_NORM_SCHEME },
+        { "https://x:80/", "https://x:80/", NE_URI_NORM_SCHEME },
+        { "HTTPS://x:443?q", "HTTPS://x/?q", NE_URI_NORM_SCHEME },
+        { "ftp://x:21/", "ftp://x:21/", NE_URI_NORM_RFC },
+        { "//x:80/", "//x:80/", NE_URI_NORM_RFC },
+
+        /* Path characters. */
+        { "/%27%3a%40%2B%2f%7e?%27", "/':@+%2f%7e?%27", NE_URI_NORM_PCHAR },
+        { "/%27%2f%7e", "/'%2F~", NE_URI_NORM_RFC|NE_URI_NORM_PCHAR },
+        /* Must not turn a path into a scheme. */
+        { "a%3ab%27", "a%3ab'", NE_URI_NORM_PCHAR },
+        { "%41b:c", "%41b:c", NE_URI_NORM_RFC|NE_URI_NORM_PCHAR },
+        { "%41b/%41:c", "Ab/A:c", NE_URI_NORM_RFC|NE_URI_NORM_PCHAR },
+        /* Must not add delimiters to the authority. */
+        { "http://a%40b%3a1%2fc/", "http://a%40b%3A1%2Fc/",
+          NE_URI_NORM_RFC|NE_URI_NORM_PCHAR },
+        { "http://u%40v%3aw@x/?a%23b%26c#%23",
+          "http://u%40v%3Aw@x/?a%23b%26c#%23",
+          NE_URI_NORM_RFC|NE_URI_NORM_PCHAR },
+        { NULL }
+    };
+    size_t n;
+
+    for (n = 0; ts[n].uri; n++) {
+        ne_uri src, dest, again;
+        char *before, *after, *actual, *twice;
+
+        ONV(ne_uri_parse(ts[n].uri, &src),
+            ("could not parse URI '%s'", ts[n].uri));
+
+        before = ne_uri_unparse(&src);
+        ONN("return value was not dest",
+            ne_uri_normalize(&dest, &src, ts[n].flags) != &dest);
+        after = ne_uri_unparse(&src);
+        ONCMP(before, after, ts[n].uri, "unmodified source");
+
+        actual = ne_uri_unparse(&dest);
+        ONCMP(ts[n].expect, actual, ts[n].uri, "normalized URI");
+
+        /* ne_uri_unparse omits a default port, so check directly. */
+        if ((ts[n].flags & NE_URI_NORM_SCHEME) && src.scheme
+            && src.port == ne_uri_defaultport(src.scheme))
+            ONV(dest.port != 0, ("port %u for '%s'", dest.port, ts[n].uri));
+        else
+            ONV(dest.port != src.port,
+                ("port %u for '%s'", dest.port, ts[n].uri));
+
+        /* Normalizing again must be a no-op. */
+        ne_uri_normalize(&again, &dest, ts[n].flags);
+        twice = ne_uri_unparse(&again);
+        ONCMP(actual, twice, ts[n].uri, "twice-normalized URI");
+
+        ne_free(before);
+        ne_free(after);
+        ne_free(actual);
+        ne_free(twice);
+        ne_uri_free(&src);
+        ne_uri_free(&dest);
+        ne_uri_free(&again);
+    }
+
+    return OK;
+}
+
+static int normalize_empty(void)
+{
+    ne_uri src = {0}, dest;
+
+    /* All fields are allowed to be NULL. */
+    ne_uri_normalize(&dest, &src, NE_URI_NORM_RFC|NE_URI_NORM_PCHAR);
+    ONN("fields set for empty URI",
+        dest.scheme || dest.host || dest.userinfo || dest.port
+        || dest.path || dest.query || dest.fragment);
+
+    /* ne_uri_parse never gives an empty path with a host. */
+    src.scheme = "http";
+    src.host = "x";
+    src.path = "";
+    ne_uri_normalize(&dest, &src, NE_URI_NORM_RFC);
+    ONCMP("/", dest.path, "empty path", "path");
+    ne_uri_free(&dest);
+
+    return OK;
+}
+
 ne_test tests[] = {
     T(simple),
     T(simple_ssl),
@@ -594,5 +758,7 @@ ne_test tests[] = {
     T(unparse),
     T(resolve),
     T(copy),
+    T(normalize),
+    T(normalize_empty),
     T(NULL)
 };

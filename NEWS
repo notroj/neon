@@ -1,6 +1,12 @@
 Changes in release 0.38.0:
 * New interfaces and features:
  - ne_ssl.h: ne_ssl_clicert_fromuri() is now supported with GnuTLS
+ - ne_uri.h: add ne_uri_normalize()
+* Interface clarifications:
+ - ne_uri_cmp() now compares normalized URIs, following RFC 9110
+   section 4.2.3 (fixes #176)
+ - ne_path_compare(), ne_path_childof() now ignore differences in
+   percent-encoding for characters allowed in a path segment
 * Bug fixes:
  - fix memory leak for each handshake using a client certificate
    with GnuTLS

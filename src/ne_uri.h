@@ -65,7 +65,9 @@ char *ne_path_parent(const char *path)
     ne_attribute((nonnull));
 
 /* Returns strcmp-like value giving comparison between p1 and p2,
- * ignoring trailing-slashes. */
+ * ignoring trailing-slashes.  Percent-encoding is ignored for any
+ * character which can be used unencoded within a path segment, so
+ * "/a%27b" matches "/a'b", but "/a%2Fb" does not match "/a/b". */
 int ne_path_compare(const char *p1, const char *p2)
     ne_attribute((nonnull));
 
@@ -114,9 +116,48 @@ ne_uri *ne_uri_resolve(const ne_uri *base, const ne_uri *relative,
                        ne_uri *result)
     ne_attribute((nonnull));
 
-/* Compares URIs u1 and u2, returns non-zero if they are found to be
- * non-equal.  The sign of the return value is <0 if 'u1' is less than
- * 'u2', or >0 if 'u2' is greater than 'u1'. */
+/* Flags for ne_uri_normalize(), following RFC 3986 section 6.2:
+ *
+ * NE_URI_NORM_CASE - convert the scheme and host to lower-case, and
+ * the hex digits in percent-encoded sequences to upper-case.
+ * NE_URI_NORM_PCT - decode percent-encoded "unreserved" characters.
+ * NE_URI_NORM_DOTS - decode any percent-encoded "." in the path, and
+ * remove "." and ".." path segments, unless the URI is a relative
+ * reference with a relative path.
+ * NE_URI_NORM_SCHEME - for schemes known to ne_uri_defaultport(),
+ * set the port to zero if it is the default for the scheme, and
+ * replace an empty path with "/" if there is a host.
+ * NE_URI_NORM_PCHAR - in the path, decode any percent-encoded
+ * "sub-delims", ":" and "@" characters.  The result is NOT equivalent
+ * to the original under RFC 3986, though many servers treat it so. */
+#define NE_URI_NORM_CASE   (0x0001)
+#define NE_URI_NORM_PCT    (0x0002)
+#define NE_URI_NORM_DOTS   (0x0004)
+#define NE_URI_NORM_SCHEME (0x0008)
+#define NE_URI_NORM_PCHAR  (0x0010)
+
+/* Syntax-based normalization, RFC 3986 section 6.2.2. */
+#define NE_URI_NORM_SYNTAX (NE_URI_NORM_CASE | NE_URI_NORM_PCT \
+                            | NE_URI_NORM_DOTS)
+/* Syntax-based and scheme-based normalization, RFC 3986 sections
+ * 6.2.2 and 6.2.3. */
+#define NE_URI_NORM_RFC    (NE_URI_NORM_SYNTAX | NE_URI_NORM_SCHEME)
+
+/* Copy URI 'src' to destination 'dest', normalizing as determined by
+ * any combination of NE_URI_NORM_* flags given.  'dest' is
+ * overwritten, must not be the same structure as 'src', and can be
+ * freed using ne_uri_free.  A component containing any syntactically
+ * invalid percent-encoding has no percent-encoding normalized, nor
+ * dot segments removed.
+ * Returns 'dest'. */
+ne_uri *ne_uri_normalize(ne_uri *dest, const ne_uri *src,
+                         unsigned int flags)
+    ne_attribute((nonnull));
+
+/* Compares URIs u1 and u2 after normalization using NE_URI_NORM_RFC,
+ * returns non-zero if they are found to be non-equal.  The sign of
+ * the return value is <0 if 'u1' is less than 'u2', or >0 if 'u2' is
+ * greater than 'u1'. */
 int ne_uri_cmp(const ne_uri *u1, const ne_uri *u2)
     ne_attribute((nonnull));
 
