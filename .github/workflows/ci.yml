@@ -28,32 +28,43 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm]
-        conf-shared: [--enable-static, --enable-shared --enable-warnings=error ]
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, ubuntu-22.04-arm]
+        conf-shared: [--enable-shared --enable-warnings=error ]
         conf-xml: [--with-expat, --with-libxml2 ]
         conf-ssl: [--without-ssl, --with-ssl=openssl, --with-ssl=gnutls --with-libntlm]
         conf-memleak: [--disable-memleak, --enable-memleak]
         conf-debug: [--enable-debug, --disable-debug]
         conf-gssapi: [--with-gssapi, --without-gssapi]
+        # A list is not matched in an exclude entry; each must use a
+        # single value for each key.
         exclude:
-            - os: [ubuntu-22.04, ubuntu-24.04]
-              conf-shared: --enable-static
             - conf-gssapi: --without-gssapi
-              conf-ssl: [--without-ssl, --with-ssl=gnutls --with-libntlm]
+              conf-ssl: --without-ssl
+            - conf-gssapi: --without-gssapi
+              conf-ssl: --with-ssl=gnutls --with-libntlm
             - conf-xml: --with-libxml2
               conf-gssapi: --without-gssapi
             - os: ubuntu-22.04-arm
               conf-xml: --with-libxml2
             - os: ubuntu-22.04-arm
-              conf-ssl: [--without-ssl, --with-ssl=gnutls --with-libntlm]
+              conf-ssl: --without-ssl
+            - os: ubuntu-22.04-arm
+              conf-ssl: --with-ssl=gnutls --with-libntlm
             - os: ubuntu-22.04-arm
               conf-debug: --disable-debug
             - os: ubuntu-22.04-arm
               conf-gssapi: --without-gssapi
             - os: ubuntu-22.04-arm
               conf-memleak: --enable-memleak
-            - os: ubuntu-22.04-arm
+        # The only static build in this workflow.
+        include:
+            - os: ubuntu-26.04
               conf-shared: --enable-static
+              conf-xml: --with-expat
+              conf-ssl: --with-ssl=openssl
+              conf-memleak: --enable-memleak
+              conf-debug: --enable-debug
+              conf-gssapi: --with-gssapi
     steps:
     - uses: actions/checkout@v7
     - run: ./autogen.sh
@@ -62,7 +73,7 @@ jobs:
            esac
     # pkcs11-provider is not packaged for Ubuntu 22.04.
     - run: sudo apt-get update && sudo apt-get -y install softhsm2 gnutls-bin pkcs11-provider
-      if: ${{ matrix.os == 'ubuntu-24.04' && matrix.conf-ssl == '--with-ssl=openssl' }}
+      if: ${{ contains(fromJSON('["ubuntu-24.04", "ubuntu-26.04"]'), matrix.os) && matrix.conf-ssl == '--with-ssl=openssl' }}
     - run: case ${{matrix.conf-gssapi}} in
            *with-gssapi) sudo apt-get update && sudo apt-get -y install libkrb5-dev ;;
            esac
