@@ -91,10 +91,11 @@
       <listitem>
         <para>otherwise, the <parameter>host</parameter> parameter is
         treated as a DNS hostname, and is compared with any
-        <literal>dNSName</literal> subjectAltName values if present;
-        if none match the hostname is compared with the most specific
+        <literal>dNSName</literal> subjectAltName values present; only
+        if there are none, the hostname is compared with the
         <literal>commonName</literal> attribute in the Subject
-        name.</para>
+        name (except when using OpenSSL 4.1 or later, where only
+        subjectAltName values are used).</para>
       </listitem>
     </orderedlist>
     

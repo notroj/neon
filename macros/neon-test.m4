@@ -35,6 +35,16 @@ AC_CHECK_FUNCS(pipe isatty usleep shutdown setlocale gethostname alarm)
 
 AC_REQUIRE([NE_FIND_AR])
 
+case $with_ssl in
+yes|openssl)
+   NE_CHECK_OPENSSLVER(ne_cv_lib_ssl410, 4.1.0, 0x40100000L)
+   if test "$ne_cv_lib_ssl410" = "yes"; then
+      AC_DEFINE([TEST_NO_CN_MATCH], 1,
+         [Define if a hostname is not matched using the commonName])
+   fi
+   ;;
+esac
+
 ])
 
 AC_DEFUN([NEON_TEST_WITHOUT_CHILD], [

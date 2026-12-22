@@ -15,6 +15,12 @@ Changes in release 0.38.0:
    section 4.2.3 (fixes #176)
  - ne_path_compare(), ne_path_childof() now ignore differences in
    percent-encoding for characters allowed in a path segment
+ - OpenSSL is now used to match the server hostname or IP address
+   against the certificate; a wildcard must be followed by at least
+   two labels, and will not match a label containing an underscore
+ - the commonName in a server certificate is no longer used to match
+   the server hostname if using OpenSSL 4.1 or later
+ - OpenSSL 1.0.2 or later is now required for OpenSSL support
 * Bug fixes:
  - fix memory leak for each new SSL session with OpenSSL, a regression
    since 0.35.0 (Martin Prikryl)

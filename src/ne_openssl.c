@@ -275,99 +275,76 @@ void ne_ssl_cert_validity_time(const ne_ssl_certificate *cert,
     }
 }
 
-/* Check certificate identity per RFC 2818 and RFC 3280. */
-static int check_identity(const ne_ssl_certificate *server_cert,
-                          const char *hostname, const ne_inet_addr *address,
-                          char **identity)
+/* Returns the malloc-allocated identity of the certificate: the first
+ * dNSName in the subjectAltName extension if there is one, otherwise
+ * the most specific commonName, or NULL if there is neither. */
+static char *get_identity(X509 *cert)
 {
+    const X509_NAME *subj = X509_get_subject_name(cert);
     STACK_OF(GENERAL_NAME) *names;
-    int match = 0, found = 0;
-    X509 *cert = server_cert->subject;
-
-    if (!hostname) hostname = "";
+    ne_buffer *cname;
+    char *identity = NULL;
+    int n, idx = -1, lastidx;
 
     names = X509_get_ext_d2i(cert, NID_subject_alt_name, NULL, NULL);
-    if (names) {
-	int n;
+    for (n = 0; n < sk_GENERAL_NAME_num(names) && !identity; n++) {
+        const GENERAL_NAME *nm = sk_GENERAL_NAME_value(names, n);
 
-        /* subjectAltName contains a sequence of GeneralNames */
-	for (n = 0; n < sk_GENERAL_NAME_num(names) && !match; n++) {
-	    GENERAL_NAME *nm = sk_GENERAL_NAME_value(names, n);
-	    
-            /* handle dNSName and iPAddress name extensions only. */
-	    if (nm->type == GEN_DNS) {
-		char *name = dup_ia5string(nm->d.ia5);
-                if (identity && !found) *identity = ne_strdup(name);
-
-                /* Only match if the server was not identified by a
-                 * literal IP address; avoiding wildcard matches. */
-                if (!address)
-                    match = ne__ssl_match_hostname(name, strlen(name), hostname);
-		ne_free(name);
-		found = 1;
-            } 
-            else if (nm->type == GEN_IPADD && address) {
-                /* compare IP address with server literal IP address. */
-                const unsigned char *data = ASN1_STRING_get0_data(nm->d.ip);
-                int len = ASN1_STRING_length(nm->d.ip);
-                ne_inet_addr *ia;
-
-                if (len == 4)
-                    ia = ne_iaddr_make(ne_iaddr_ipv4, data);
-                else if (len == 16)
-                    ia = ne_iaddr_make(ne_iaddr_ipv6, data);
-                else
-                    ia = NULL;
-                /* ne_iaddr_make returns NULL if address type is unsupported */
-                if (ia != NULL) { /* address type was supported. */
-                    match = ne_iaddr_cmp(ia, address) == 0;
-                    found = 1;
-                    ne_iaddr_free(ia);
-                }
-                else {
-                    NE_DEBUG(NE_DBG_SSL, "ssl: iPAddress name with unsupported "
-                             "address type (length %d), skipped.\n", len);
-                }
-            }
-        }
-        /* free the whole stack. */
-        sk_GENERAL_NAME_pop_free(names, GENERAL_NAME_free);
+        if (nm->type == GEN_DNS)
+            identity = dup_ia5string(nm->d.ia5);
     }
-    
-    /* Check against the commonName if no DNS alt. names were found,
-     * as per RFC3280. */
-    if (!found) {
-	const X509_NAME *subj = X509_get_subject_name(cert);
-	const X509_NAME_ENTRY *entry;
-	ne_buffer *cname = ne_buffer_ncreate(30);
-	int idx = -1, lastidx;
+    sk_GENERAL_NAME_pop_free(names, GENERAL_NAME_free);
 
-	/* find the most specific commonName attribute. */
-	do {
-	    lastidx = idx;
-	    idx = X509_NAME_get_index_by_NID(subj, NID_commonName, lastidx);
-	} while (idx >= 0);
-	
-	if (lastidx < 0) {
-            /* no commonName attributes at all. */
-            ne_buffer_destroy(cname);
-	    return -1;
-        }
+    if (identity) return identity;
 
-	/* extract the string from the entry */
-        entry = X509_NAME_get_entry(subj, lastidx);
-        if (append_dirstring(cname, X509_NAME_ENTRY_get_data(entry))) {
-            ne_buffer_destroy(cname);
-            return -1;
-        }
-        if (identity) *identity = ne_strdup(cname->data);
-        if (!address)
-            match = ne__ssl_match_hostname(cname->data, cname->used-1, hostname);
+    /* find the most specific commonName attribute. */
+    do {
+        lastidx = idx;
+        idx = X509_NAME_get_index_by_NID(subj, NID_commonName, lastidx);
+    } while (idx >= 0);
+
+    if (lastidx < 0) return NULL;
+
+    cname = ne_buffer_ncreate(30);
+    if (append_dirstring(cname, X509_NAME_ENTRY_get_data(
+                             X509_NAME_get_entry(subj, lastidx)))) {
         ne_buffer_destroy(cname);
+        return NULL;
+    }
+
+    return ne_buffer_finish(cname);
+}
+
+/* Check whether the certificate was issued to the server identified by
+ * the literal IP address if non-NULL, or else the hostname.  Returns
+ * zero on a match, 1 if there is no match, or -1 if the certificate
+ * has no identity to match against the hostname. */
+static int check_identity(const ne_ssl_certificate *cert,
+                          const char *hostname, const ne_inet_addr *address)
+{
+    int match = 0;
+
+    if (address) {
+        unsigned char raw[16];
+        size_t len = ne_iaddr_typeof(address) == ne_iaddr_ipv6 ? 16 : 4;
+
+        match = X509_check_ip(cert->subject, ne_iaddr_raw(address, raw),
+                              len, 0) == 1;
+    }
+    else if (!cert->identity) {
+        return -1;
+    }
+    else if (hostname && hostname[0] != '.') {
+        /* A leading dot is excluded since OpenSSL would match that
+         * against any subdomain. The commonName is used only if there
+         * is no dNSName, and never by OpenSSL 4.1 or later. */
+        match = X509_check_host(cert->subject, hostname, strlen(hostname),
+                                X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS,
+                                NULL) == 1;
     }
 
     NE_DEBUG(NE_DBG_SSL, "ssl: Identity match for '%s': %s\n",
-             hostname && *hostname ? hostname : "(no host)",
+             address ? "(address)" : hostname ? hostname : "(no host)",
              match ? "good" : "bad");
     return match ? 0 : 1;
 }
@@ -379,9 +356,7 @@ static ne_ssl_certificate *populate_cert(ne_ssl_certificate *cert, X509 *x5)
     cert->issuer_dn.dn = X509_get_issuer_name(x5);
     cert->issuer = NULL;
     cert->subject = x5;
-    /* Retrieve the cert identity; pass a dummy hostname to match. */
-    cert->identity = NULL;
-    check_identity(cert, NULL, NULL, &cert->identity);
+    cert->identity = get_identity(x5);
     return cert;
 }
 
@@ -491,12 +466,15 @@ int ne_ssl_check_certificate(ne_ssl_context *ctx, ne_socket *sock,
 
     /* Check certificate was issued to this server; pass URI of
      * server. */
-    ret = check_identity(cert, hostname, address, NULL);
+    ret = check_identity(cert, hostname, address);
     if (ret < 0) {
         ne_sock_set_error(sock, _("Server certificate was missing commonName "
                                   "attribute in subject name"));
         return NE_SOCK_ERROR;
-    } else if (ret > 0) failures |= NE_SSL_IDMISMATCH;
+    }
+    else if (ret > 0) {
+        failures |= NE_SSL_IDMISMATCH;
+    }
 
     if (failures) {
         /* Pass up the failures for possible override. */
@@ -578,6 +556,9 @@ static int new_ssl_session(SSL *ssl, SSL_SESSION *sslsess)
 {
     SSL_CTX *sslctx = SSL_get_SSL_CTX(ssl);
     ne_ssl_context *sctx = SSL_CTX_get_app_data(sslctx);
+    ne_ssl_socket *sslsock = SSL_get_app_data(ssl);
+
+    if (sslsock->failures) return 0;
 
     if (sctx->sess)
         SSL_SESSION_free(sctx->sess);

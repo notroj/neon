@@ -117,6 +117,11 @@ ne__ssl_clicert_exkey_import(const unsigned char *der, size_t der_len,
 NE_PRIVATE ne_ssl_certificate *ne__ssl_make_chain(gnutls_session_t sock,
                                                   gnutls_certificate_credentials_t crd);
 
+/* Return non-zero if hostname from certificate (cn) matches hostname
+ * used for session (hostname); follows RFC2818 logic. */
+NE_PRIVATE int ne__ssl_match_hostname(const char *cn, size_t cnlen,
+                                      const char *hostname);
+
 #endif /* HAVE_GNUTLS */
 
 #ifdef NE_HAVE_SSL
@@ -131,11 +136,6 @@ NE_PRIVATE int ne__ssl_init(void);
 NE_PRIVATE void ne__ssl_exit(void);
 
 NE_PRIVATE ne_ssl_socket *ne__sock_sslsock(ne_socket *sock);
-
-/* Return non-zero if hostname from certificate (cn) matches hostname
- * used for session (hostname); follows RFC2818 logic. */
-NE_PRIVATE int ne__ssl_match_hostname(const char *cn, size_t cnlen, 
-                                      const char *hostname);
 #endif
 
 #endif /* NE_PRIVSSL_H */
