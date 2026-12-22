@@ -1,5 +1,13 @@
 Changes in release 0.38.0:
+* Interface changes:
+ - API and ABI backwards-compatible with 0.27.x and later
 * New interfaces and features:
+ - ne_session.h: add ne_session_abort(), which can be used to abort a
+   request in progress, including from a signal handler
+ - ne_request.h: add NE_ABORTED
+ - ne_socket.h: add ne_sock_set_intr(), NE_SOCK_INTR; ne_sock_accept()
+   now respects a timeout set using ne_sock_read_timeout() (#258)
+ - add NE_IF_VERSION and NE_IF_SUPPORT autoconf macros (#245)
  - ne_ssl.h: ne_ssl_clicert_fromuri() is now supported with GnuTLS
  - ne_uri.h: add ne_uri_normalize()
 * Interface clarifications:
@@ -8,6 +16,24 @@ Changes in release 0.38.0:
  - ne_path_compare(), ne_path_childof() now ignore differences in
    percent-encoding for characters allowed in a path segment
 * Bug fixes:
+ - fix memory leak for each new SSL session with OpenSSL, a regression
+   since 0.35.0 (Martin Prikryl)
+ - fix proxy authentication using ne_add_auth() for https requests
+   through a proxy
+ - fix cases where Digest mutual authentication checks were skipped,
+   if the qop parameter was omitted from the Authentication-Info
+   header or had an unexpected value
+ - fix date parsing for times around a DST change in the local
+   timezone, and reject invalid month names
+ - ne_get_response_retry_after() now ignores Retry-After values which
+   have a leading sign or exceed ten years
+ - replace NUL bytes in response headers with spaces
+ - reject non-numeric status codes in ICY responses
+ - fix crash with GnuTLS if the default priorities cannot be set
+ - fix build with expat 2.9.0 and -Werror
+ - fix link failure using lld (Khem Raj)
+ - fix symbols missing from the export list for Windows DLL builds
+ - fix installing docs in VPATH builds (#256)
  - fix memory leak for each handshake using a client certificate
    with GnuTLS
  - fix memory leaks with GnuTLS if a TLS session is not resumed, or if
