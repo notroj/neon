@@ -141,9 +141,9 @@ ne_ssl_client_cert *ne_ssl_clicert_read(const char *filename);
 ne_ssl_client_cert *ne_ssl_clicert_import(const unsigned char *buffer, 
                                           size_t buflen);
 
-/* Import a client certificate (and private key) from URI 'uri'. This
- * may be a PKCS#11 URI (RFC 7512); support for other URI schemes is
- * implementation-defined. 'flags' must be zero. Returns a client
+/* Import a client certificate (and private key) from URI 'uri'. Any
+ * type of URI supported by the SSL toolkit can be used, which may
+ * include PKCS#11 URIs (RFC 7512). 'flags' must be zero. Returns a client
  * certificate object on success or NULL on error. On success, the
  * returned object may be in either the encrypted or decrypted
  * state. On error, errno is set to describe the error.
