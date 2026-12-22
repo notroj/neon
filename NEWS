@@ -4,6 +4,8 @@ Changes in release 0.38.0:
 * Bug fixes:
  - fix memory leak for each handshake using a client certificate
    with GnuTLS
+ - fix memory leaks with GnuTLS if a TLS session is not resumed, or if
+   loading a client or server certificate fails
  - fix ne_ssl_clicert_fromuri() with OpenSSL prompting on the terminal
    for a PKCS#11 token PIN, and failing if one was required
 
