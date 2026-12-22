@@ -100,7 +100,7 @@ void t_context(const char *context, ...)
 void t_warning(const char *str, ...)
 {
     va_list ap;
-    if (warned) print_prefix(test_num);
+    if (warned || (quiet && !tty_output)) print_prefix(test_num);
     COL("43;01"); printf("WARNING:"); NOCOL;
     putchar(' ');
     va_start(ap, str);
@@ -138,6 +138,10 @@ static void parent_segv(int signo)
 {
     signal(SIGSEGV, SIG_DFL);
     signal(SIGABRT, SIG_DFL);
+    if (quiet && !tty_output && test_name) {
+        /* No prefix has been printed, so identify the test. */
+        W(test_suite); W(": "); W(test_name); W(" ");
+    }
     if (signo == SIGSEGV) {
         W_RED("FAILED - Segmentation fault--\n");
     }
@@ -166,10 +170,15 @@ void in_child(void)
 
 static const char dots[] = "......................";
 
+/* Print the prefix for test n.  On a terminal the prefix is reprinted
+ * over the top of the current line to update it in place; otherwise,
+ * e.g. for a CI log, each line must be printed only once. */
 static void print_prefix(int n)
 {
+    if (tty_output && (quiet || !warned)) putchar('\r');
+
     if (quiet) {
-        printf("\r%s%.*s %2u/%2u ", test_suite, 
+        printf("%s%.*s %2u/%2u ", test_suite, 
                (int) (strlen(dots) - strlen(test_suite)), dots,
                n + 1, count);
     }
@@ -178,7 +187,7 @@ static void print_prefix(int n)
 	    printf("    %s ", dots);
         }
         else {
-            printf("\r%2d. %s%.*s ", n, test_name, 
+            printf("%2d. %s%.*s ", n, test_name, 
                (int) (strlen(dots) - strlen(test_name)), dots);
         }
     }
@@ -214,6 +223,8 @@ int main(int argc, char *argv[])
 
     if ((tmp = getenv("TEST_COLOUR")) != NULL)
         use_colour = strcmp(tmp, "1") == 0;
+    else if ((tmp = getenv("NO_COLOR")) != NULL && *tmp != '\0')
+        use_colour = 0; /* see https://no-color.org/ */
     else
         use_colour = tty_output;
 
@@ -286,19 +297,19 @@ int main(int argc, char *argv[])
         /* nullop */;
 
     for (n = 0; !aborted && tests[n].fn != NULL; n++) {
-	int result, is_xfail = 0;
+	int result, is_xfail = 0, is_xleaky = 0;
 #ifdef NEON_MEMLEAK
         size_t allocated = ne_alloc_used;
-        int is_xleaky = 0;
 #endif
 
 	test_name = tests[n].name;
 
-        print_prefix(n);
-
 	have_context = 0;
 	test_num = n;
 	warned = 0;
+
+        if (tty_output || !quiet) print_prefix(n);
+
 	fflush(stdout);
 	NE_DEBUG(TEST_DEBUG, "******* Running test %d: %s ********\n", 
 		 n, test_name);
@@ -337,7 +348,12 @@ int main(int argc, char *argv[])
             }
         }
 
-        print_prefix(n);
+        /* Without a terminal, the prefix is already there in verbose
+         * mode unless a warning ended the line, and is needed in quiet
+         * mode only if there is something to report. */
+        if (tty_output || (quiet ? (result != OK || is_xfail || is_xleaky)
+                           : warned))
+            print_prefix(n);
 
 	switch (result) {
 	case OK:
@@ -371,7 +387,8 @@ int main(int argc, char *argv[])
                 }
             }
 #endif
-	    if (!quiet || is_xfail) putchar('\n');
+	    if (!quiet || is_xfail || (is_xleaky && !tty_output))
+                putchar('\n');
 	    break;
 	case FAILHARD:
 	    aborted = 1;
@@ -412,7 +429,7 @@ int main(int argc, char *argv[])
 	reap_server();
 #endif
 
-        if (quiet) {
+        if (quiet && tty_output) {
             print_prefix(n);
         }
     }
@@ -432,7 +449,8 @@ int main(int argc, char *argv[])
             printf("<- all tests skipped for `%s'.\n", test_suite);
     } else {
         if (quiet) {
-            printf("\r%s%.*s %2u/%2u ", test_suite, 
+            if (tty_output) putchar('\r');
+            printf("%s%.*s %2u/%2u ", test_suite, 
                    (int) (strlen(dots) - strlen(test_suite)), dots,
                    passes, count);
             if (fails == 0) {
