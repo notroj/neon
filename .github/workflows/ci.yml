@@ -61,15 +61,32 @@ jobs:
               conf-memleak: --enable-memleak
               conf-debug: --enable-debug
               conf-gssapi: --with-gssapi
+            # Ubuntu 22.04 does not have a recent enough ldns.
+            - os: ubuntu-24.04
+              conf-shared: --enable-shared --enable-warnings=error
+              conf-xml: --with-expat
+              conf-ssl: --with-ssl=openssl --with-ldns
+              conf-memleak: --disable-memleak
+              conf-debug: --enable-debug
+              conf-gssapi: --with-gssapi
+            - os: ubuntu-26.04
+              conf-shared: --enable-shared --enable-warnings=error
+              conf-xml: --with-expat
+              conf-ssl: --with-ssl=gnutls --with-ldns
+              conf-memleak: --disable-memleak
+              conf-debug: --enable-debug
+              conf-gssapi: --with-gssapi
     steps:
     - uses: actions/checkout@v7
     - run: ./autogen.sh
     - run: case "${{matrix.conf-ssl}}" in
            *gnutls*) sudo apt-get update && sudo apt-get -y install libgnutls28-dev gnutls-bin libntlm0-dev softhsm2 ;;
            esac
+    - run: sudo apt-get update && sudo apt-get -y install libldns-dev
+      if: ${{ contains(matrix.conf-ssl, '--with-ldns') }}
     # pkcs11-provider is not packaged for Ubuntu 22.04.
     - run: sudo apt-get update && sudo apt-get -y install softhsm2 gnutls-bin pkcs11-provider
-      if: ${{ contains(fromJSON('["ubuntu-24.04", "ubuntu-26.04"]'), matrix.os) && matrix.conf-ssl == '--with-ssl=openssl' }}
+      if: ${{ contains(fromJSON('["ubuntu-24.04", "ubuntu-26.04"]'), matrix.os) && contains(matrix.conf-ssl, '--with-ssl=openssl') }}
     - run: case ${{matrix.conf-gssapi}} in
            *with-gssapi) sudo apt-get update && sudo apt-get -y install libkrb5-dev ;;
            esac
@@ -102,16 +119,32 @@ jobs:
       - run: dnf update -y && dnf install -y autoconf make expat-devel
                   openssl openssl-devel krb5-devel libtool zlib-devel gawk
       - if: contains(matrix.image, 'fedora')
-        run: dnf install -y libntlm-devel softhsm gnutls-utils pkcs11-provider
+        run: dnf install -y libntlm-devel softhsm gnutls-utils pkcs11-provider ldns-devel dnsmasq
       - uses: actions/checkout@v7
       - run: ./autogen.sh
       - run: ./configure --with-ssl=openssl --with-expat --enable-debug --with-gssapi
-                         ${{ contains(matrix.image, 'fedora') && '--with-libntlm' || '' }}
+                         ${{ contains(matrix.image, 'fedora') && '--with-libntlm --with-ldns' || '' }}
                          --enable-warnings=error --without-pakchois
       - run: make -j`nproc`
       # Name core files as expected by test/ci-backtrace.sh.
       - run: echo core.%e.%p > /proc/sys/kernel/core_pattern
       - run: make -j`nproc` check TEST_QUIET=0 TEST_COLOUR=1 TEST_CONNECT_TIMEOUT=192.0.2.1
+      # Fedora has OpenSSL 4.0, which supports ECH. The ech test runs
+      # dnsmasq on 127.0.0.1, so needs root and use of that DNS server.
+      # The system OpenSSL configuration enables pkcs11-provider, and is
+      # not used here since that affects how the ECH keys are loaded.
+      - name: Test ECH
+        if: contains(matrix.image, 'fedora')
+        env:
+          OPENSSL_CONF: /dev/null
+        run: |
+          grep '^#define HAVE_ECH' config.h
+          cp /etc/resolv.conf /tmp/resolv.conf
+          echo nameserver 127.0.0.1 > /etc/resolv.conf
+          ret=0
+          make check TESTS=ech TEST_DNS=1 TEST_QUIET=0 TEST_COLOUR=1 || ret=$?
+          cat /tmp/resolv.conf > /etc/resolv.conf
+          exit $ret
       - if: failure()
         run: if test -f test/debug.log; then cat test/debug.log; fi
       - if: failure()

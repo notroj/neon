@@ -54,6 +54,7 @@
 #include "ne_dates.h"
 
 #include "ne_private.h"
+#include "ne_privssl.h"
 
 #define EOL "\r\n"
 
@@ -1932,6 +1933,88 @@ static const ne_inet_addr *resolve_next(struct host_info *host)
     return host->network ? NULL : ne_addr_next(host->address);
 }
 
+#ifdef NE_HAVE_SSL
+/* ALPN protocol ID for HTTP/1.1, which is also the default protocol
+ * for an HTTPS record (RFC 9460 section 9). */
+#define ALPN_HTTP11 "http/1.1"
+#endif
+
+#ifdef NE__SESSION_ECH
+/* Returns non-zero if the service supports HTTP/1.1. */
+static int supports_http11(const ne_addr_data *data)
+{
+    const unsigned char *pnt = data->svcb.alpn;
+    const unsigned char *end = pnt + data->svcb.alpnlen;
+
+    if (!data->svcb.no_default_alpn) return 1;
+
+    /* The list is known to be valid. */
+    for (; pnt < end; pnt += *pnt + 1) {
+        if (*pnt == strlen(ALPN_HTTP11)
+            && memcmp(pnt + 1, ALPN_HTTP11, *pnt) == 0)
+            return 1;
+    }
+
+    return 0;
+}
+
+/* Look up the HTTPS records for the origin server and configure use of
+ * ECH if possible. If the service is provided by a different host, the
+ * address for that is used, since the ECH configuration is specific to
+ * that host. Any failure is ignored, and leaves ECH unused. */
+static void configure_ech(ne_session *sess, struct host_info *host)
+{
+    ne_sock_addr *https;
+    const ne_addr_data *data;
+    const ne_inet_addr *ia;
+    ne_buffer *name = ne_buffer_create();
+    int found = 0;
+
+    /* RFC 9460 section 9.1 */
+    if (host->port != 443)
+        ne_buffer_snprintf(name, 40, "_%u._https.", host->port);
+    ne_buffer_zappend(name, host->hostname);
+
+    NE_DEBUG(NE_DBG_SSL, "ssl: Looking up HTTPS records for %s.\n",
+             name->data);
+
+    https = ne_addr_resolve(name->data, NE_ADDR_HTTPS);
+    ia = ne_addr_result(https) == 0 ? ne_addr_first(https) : NULL;
+
+    for (; ia && !found; ia = ne_addr_next(https)) {
+        ne_sock_addr *address = NULL;
+
+        data = ne_addr_getdata(https, NE_ADDR_SVCB);
+        if (data == NULL || data->svcb.ech == NULL
+            || (data->svcb.port && data->svcb.port != host->port)
+            || !supports_http11(data))
+            continue;
+
+        if (ne_strcasecmp(data->svcb.target, host->hostname) != 0) {
+            address = ne_addr_resolve(data->svcb.target, 0);
+            if (ne_addr_result(address)) {
+                ne_addr_destroy(address);
+                continue;
+            }
+        }
+
+        if (ne_ssl_context_set_ech(sess->ssl_context, data->svcb.ech,
+                                   data->svcb.echlen) == 0) {
+            NE_DEBUG(NE_DBG_SSL, "ssl: Using ECH for service at %s.\n",
+                     data->svcb.target);
+            host->address = address;
+            found = 1;
+        }
+        else if (address) {
+            ne_addr_destroy(address);
+        }
+    }
+
+    ne_addr_destroy(https);
+    ne_buffer_destroy(name);
+}
+#endif
+
 /* Make new TCP connection to server at 'host' of type 'name'.  Note
  * that once a connection to a particular network address has
  * succeeded, that address will be used first for the next attempt to
@@ -1939,6 +2022,15 @@ static const ne_inet_addr *resolve_next(struct host_info *host)
 static int do_connect(ne_session *sess, struct host_info *host)
 {
     int ret;
+
+#ifdef NE__SESSION_ECH
+    if (sess->flags[NE_SESSFLAG_TLS_ECH] && sess->use_ssl && !sess->ech_done
+        && host == &sess->server && host->network == NULL
+        && host->address == NULL) {
+        configure_ech(sess, host);
+        sess->ech_done = 1;
+    }
+#endif
 
     /* Resolve hostname if necessary. */
     if (host->address == NULL && host->network == NULL) {
@@ -2126,8 +2218,26 @@ static int open_connection(ne_session *sess)
         if (sess->nexthop->proxy == PROXY_HTTP)
             ret = proxy_tunnel(sess);
 
+#ifdef HAVE_OPENSSL
+        ne__ssl_context_set_alpn(sess->ssl_context, ALPN_HTTP11);
+#endif
+
         if (ret == NE_OK) ret = ne__negotiate_ssl(sess);
         if (ret != NE_OK) ne_close_connection(sess);
+
+        /* If ECH was rejected, the server may have provided a new
+         * configuration; try again, but only once. */
+        if (ret == NE_RETRY && !sess->proxies) {
+            ret = do_connect(sess, &sess->server);
+            if (ret == NE_OK) {
+                ret = ne__negotiate_ssl(sess);
+                if (ret != NE_OK) ne_close_connection(sess);
+            }
+            else {
+                sess->nexthop = NULL;
+            }
+        }
+        if (ret == NE_RETRY) ret = NE_ERROR;
     }
 #endif
     

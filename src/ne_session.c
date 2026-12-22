@@ -260,6 +260,11 @@ ne_session *ne_session_create(const char *scheme,
     sess->flags[NE_SESSFLAG_PERSIST] = 1;
     sess->flags[NE_SESSFLAG_STRICT] = 1;
 
+#ifndef NE__SESSION_ECH
+    /* Flags which are not supported: */
+    sess->flags[NE_SESSFLAG_TLS_ECH] = -1;
+#endif
+
 #ifdef NE_ENABLE_AUTO_LIBPROXY
     ne_session_system_proxy(sess, 0);
 #endif
@@ -427,6 +432,10 @@ void ne_set_error(ne_session *sess, const char *format, ...)
 
 void ne_set_session_flag(ne_session *sess, ne_session_flag flag, int value)
 {
+#ifndef NE__SESSION_ECH
+    if (flag == NE_SESSFLAG_TLS_ECH) return;
+#endif
+
     if (flag < NE_SESSFLAG_LAST) {
         sess->flags[flag] = value;
     }
@@ -708,16 +717,18 @@ int ne__negotiate_ssl(ne_session *sess)
     ne_ssl_context *ctx = sess->ssl_context;
     ne_ssl_certificate *cert;
     const char *snihost;
+    int ret;
 
     NE_DEBUG(NE_DBG_SSL, "sess: Doing SSL negotiation.\n");
 
     /* Pass through the hostname if SNI is enabled. */
     snihost = sess->flags[NE_SESSFLAG_TLS_SNI] ? sess->server.hostname : NULL;
 
-    if (ne_sock_handshake(sess->socket, ctx, snihost, 0)) {
+    ret = ne_sock_handshake(sess->socket, ctx, snihost, 0);
+    if (ret) {
         ne_set_error(sess, _("SSL handshake failed: %s"),
                      ne_sock_error(sess->socket));
-        return NE_ERROR;
+        return ret == NE_SOCK_RETRY ? NE_RETRY : NE_ERROR;
     }
 
     cert = ne_sock_getcert(sess->socket, sess->ssl_context);

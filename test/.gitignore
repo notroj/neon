@@ -68,3 +68,8 @@
 /hello.txt
 /enclient.*
 /clientp.*
+/ech
+/ech.csr
+/echtest
+/dnsmasq.conf
+/dnsmasq.pid

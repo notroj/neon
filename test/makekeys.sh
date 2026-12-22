@@ -208,6 +208,10 @@ for n in 1 2 3 4 5 6 9; do
      -in altname${n}.csr -out altname${n}.cert
 done
 
+csr_fields "ECH Dept" nowhere.example.com | \
+${REQ} -new -key server.key -out ech.csr
+${CA} -extensions altExtECH -days 900 -in ech.csr -out ech.cert
+
 # Sign this CSR using the intermediary CA
 CADIR=./ca2 ${CA} -days 900 -in server.csr -out ca2server.cert
 # And create a file with the concatenation of both EE and intermediary

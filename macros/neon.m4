@@ -1073,7 +1073,11 @@ yes|openssl)
 
    NE_CHECK_OPENSSLVER(ne_cv_lib_ssl097, 0.9.7, 0x00907000L)
    NE_CHECK_OPENSSLVER(ne_cv_lib_ssl110, 1.1.0, 0x10100000L)
-   NE_CHECK_FUNCS(SSL_CIPHER_standard_name ASN1_TIME_to_tm)
+   NE_CHECK_FUNCS(SSL_CIPHER_standard_name ASN1_TIME_to_tm SSL_CTX_set1_echstore)
+   if test "$ac_cv_func_SSL_CTX_set1_echstore" = "yes"; then
+      AC_DEFINE([HAVE_ECH], 1, [Define if TLS Encrypted Client Hello is supported])
+      AC_MSG_NOTICE([TLS ECH support is enabled])
+   fi
    if test "$ne_cv_lib_ssl110" = "yes"; then
       NE_ENABLE_SUPPORT(SSL, [SSL support enabled, using OpenSSL $NE_SSL_VERSION])
       AC_DEFINE(HAVE_OPENSSL11, 1, [Enable OpenSSL 1.1 support])

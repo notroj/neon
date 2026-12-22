@@ -182,7 +182,8 @@
         <term>const unsigned char *<structfield>ech</structfield>,
         size_t <structfield>echlen</structfield></term>
         <listitem><simpara>Encrypted Client Hello configuration, or
-        &null; if not present</simpara></listitem>
+        &null; if not present; see <xref
+        linkend="ne_ssl_context_set_ech"/></simpara></listitem>
       </varlistentry>
     </variablelist>
 

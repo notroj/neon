@@ -264,6 +264,7 @@ ne_ssl_context_get_flag@@NEON_0_30
 ne_ssl_context_keypair
 ne_ssl_context_set_ccprovide@@NEON_0_37
 ne_ssl_context_set_clicert@@NEON_0_37
+ne_ssl_context_set_ech@@NEON_0_39
 ne_ssl_context_set_flag
 ne_ssl_context_set_verify
 ne_ssl_context_set_versions@@NEON_0_34

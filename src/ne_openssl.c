@@ -36,6 +36,9 @@
 #include <openssl/rand.h>
 #include <openssl/opensslv.h>
 #include <openssl/evp.h>
+#ifdef HAVE_ECH
+#include <openssl/ech.h>
+#endif
 
 #if OPENSSL_VERSION_NUMBER >= 0x10100000L
 #define HAVE_OPENSSL110
@@ -422,6 +425,11 @@ static int verify_callback(int ok, X509_STORE_CTX *ctx)
     case X509_V_ERR_CERT_HAS_EXPIRED:
         failures |= depth > 0 ? NE_SSL_BADCHAIN : NE_SSL_EXPIRED;
         break;
+    case X509_V_ERR_HOSTNAME_MISMATCH:
+        /* Only given if ECH is used, since OpenSSL then checks the
+         * name itself. */
+        failures |= NE_SSL_IDMISMATCH;
+        break;
     case X509_V_OK:
         break;
     default:
@@ -719,6 +727,106 @@ int ne_ssl_context_set_versions(ne_ssl_context *ctx, enum ne_ssl_protocol min,
     return NE_SOCK_ERROR;
 #endif
 }
+
+void ne__ssl_context_set_alpn(ne_ssl_context *ctx, const char *proto)
+{
+#if OPENSSL_VERSION_NUMBER >= 0x10002000L
+    size_t len = strlen(proto);
+    unsigned char list[256];
+
+    /* The list is a sequence of <uint8 length> <protocol ID>. */
+    if (len == 0 || len > 255) return;
+    list[0] = (unsigned char)len;
+    memcpy(list + 1, proto, len);
+
+    if (SSL_CTX_set_alpn_protos(ctx->ctx, list, (unsigned int)len + 1)) {
+        NE_DEBUG(NE_DBG_SSL, "ssl: Could not set ALPN protocols.\n");
+        ERR_clear_error();
+    }
+#endif
+}
+
+int ne_ssl_context_set_ech(ne_ssl_context *ctx,
+                           const unsigned char *configs, size_t len)
+{
+#ifdef HAVE_ECH
+    OSSL_ECHSTORE *store;
+    BIO *bio;
+    int ret = NE_SOCK_ERROR, count = 0;
+
+    if (configs == NULL) {
+        SSL_CTX_set1_echstore(ctx->ctx, NULL);
+        return 0;
+    }
+
+    if (len == 0 || len > INT_MAX) return NE_SOCK_ERROR;
+
+    store = OSSL_ECHSTORE_new(NULL, NULL);
+    bio = BIO_new_mem_buf(configs, (int)len);
+
+    /* Configurations with an unknown version are ignored, so check
+     * there is something left. */
+    if (store && bio
+        && OSSL_ECHSTORE_read_echconfiglist(store, bio) == 1
+        && OSSL_ECHSTORE_num_entries(store, &count) == 1 && count > 0
+        && SSL_CTX_set1_echstore(ctx->ctx, store) == 1) {
+        ret = 0;
+    }
+
+    NE_DEBUG(NE_DBG_SSL, "ssl: ECH configuration %s, %d entries.\n",
+             ret ? "not usable" : "set", count);
+
+    BIO_free(bio);
+    OSSL_ECHSTORE_free(store);
+    ERR_clear_error();
+    return ret;
+#else
+    return NE_SOCK_ERROR;
+#endif
+}
+
+#ifdef HAVE_ECH
+int ne__ssl_ech_rejected(ne_ssl_context *ctx, ne_ssl_socket *sslsock)
+{
+    char *inner = NULL, *outer = NULL;
+    unsigned char *configs = NULL;
+    size_t len = 0;
+    int status, ret = 0;
+
+    /* This error is only given once the handshake is complete using
+     * the public name. */
+    if (ERR_GET_REASON(ERR_peek_last_error()) != SSL_R_ECH_REQUIRED)
+        return 0;
+
+    /* FAILED_ECH is returned if the server gave a retry configuration,
+     * and FAILED if not. */
+    status = SSL_ech_get1_status(sslsock->ssl, &inner, &outer);
+    OPENSSL_free(inner);
+    OPENSSL_free(outer);
+
+    /* The rejection must only be trusted if the server is
+     * authenticated for the public name, otherwise an attacker could
+     * choose the key used to encrypt the real server name.  Since
+     * verify_callback() defers failures until after the handshake,
+     * check for those too. */
+    if (sslsock->failures == 0
+        && SSL_get_verify_result(sslsock->ssl) == X509_V_OK
+        && (status == SSL_ECH_STATUS_FAILED
+            || (status == SSL_ECH_STATUS_FAILED_ECH
+                && SSL_ech_get1_retry_config(sslsock->ssl, &configs,
+                                             &len) == 1))) {
+        NE_DEBUG(NE_DBG_SSL, "ssl: ECH rejected, %s retry configuration.\n",
+                 configs ? "using" : "no");
+
+        /* Don't fall back to not using ECH if a configuration was
+         * provided but is not usable. */
+        ret = ne_ssl_context_set_ech(ctx, configs, len) == 0;
+    }
+
+    OPENSSL_free(configs);
+    return ret;
+}
+#endif
 
 void ne_ssl_context_destroy(ne_ssl_context *ctx)
 {

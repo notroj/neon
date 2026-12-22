@@ -2470,6 +2470,15 @@ int ne_sock_handshake(ne_socket *sock, ne_ssl_context *ctx,
 
     ret = SSL_connect(ssl);
     if (ret != 1) {
+#ifdef HAVE_ECH
+	if (ne__ssl_ech_rejected(ctx, &sock->ssl)) {
+	    set_error(sock, _("Encrypted Client Hello rejected by server"));
+	    ERR_clear_error();
+	    SSL_free(ssl);
+	    sock_ssl(sock) = NULL;
+	    return NE_SOCK_RETRY;
+	}
+#endif
 	error_ossl(sock, ret);
 	ret = NE_SOCK_ERROR;
 	SSL_free(ssl);

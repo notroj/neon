@@ -64,6 +64,19 @@ ne__ssl_clicert_exkey_import(const unsigned char *der,
 
 NE_PRIVATE ne_ssl_certificate *ne__ssl_make_chain(STACK_OF(X509) *chain);
 
+/* Offer only the given protocol ID using ALPN. */
+NE_PRIVATE void ne__ssl_context_set_alpn(ne_ssl_context *ctx,
+                                         const char *proto);
+
+#ifdef HAVE_ECH
+/* Call after a failed handshake. If the server securely rejected use
+ * of ECH, updates ctx to use the ECH configuration which the server
+ * provided, or not to use ECH if it provided none, and returns
+ * non-zero; the handshake should be retried using a new connection. */
+NE_PRIVATE int ne__ssl_ech_rejected(ne_ssl_context *ctx,
+                                    ne_ssl_socket *sslsock);
+#endif
+
 #endif /* HAVE_OPENSSL */
 
 #ifdef HAVE_GNUTLS

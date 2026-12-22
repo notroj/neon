@@ -129,6 +129,16 @@ typedef enum ne_session_flag_e {
                          * messages without strict requirements
                          * introduced in RFC 7230 and later. */
 
+    NE_SESSFLAG_TLS_ECH, /* enable this flag to use the TLS Encrypted
+                          * Client Hello extension, if the server's
+                          * HTTPS record in DNS has a usable
+                          * configuration; otherwise the connection is
+                          * made without it. Has no effect if a proxy
+                          * or address list is configured. The flag can
+                          * only be enabled if supported by the build,
+                          * which can be checked by calling
+                          * ne_get_session_flag(). */
+
     NE_SESSFLAG_LAST /* enum sentinel value */
 } ne_session_flag;
 

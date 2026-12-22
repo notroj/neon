@@ -122,7 +122,9 @@ typedef union ne_addr_data_u {
         size_t alpnlen; /* length of alpn */
         int no_default_alpn; /* non-zero if the default protocol for the
                               * scheme is not supported unless listed */
-        const unsigned char *ech; /* ECHConfigList, or NULL if none */
+        const unsigned char *ech; /* ECHConfigList, or NULL if none; can
+                                   * be passed to
+                                   * ne_ssl_context_set_ech(). */
         size_t echlen; /* length of ech */
     } svcb;
 } ne_addr_data;
@@ -381,7 +383,14 @@ int ne_sock_connect_ssl(ne_socket *sock, ne_ssl_context *ctx,
                         void *userdata);
 
 /* Initiate an SSL handshake with SSL context 'ctx', using SNI hint
- * 'hostname' (which may be NULL). 'flags' must be 0. */
+ * 'hostname' (which may be NULL). 'flags' must be 0.
+ *
+ * If the server rejected use of Encrypted Client Hello, returns
+ * NE_SOCK_RETRY and updates 'ctx' to use any configuration provided by
+ * the server, or otherwise to not use ECH.  The caller should close
+ * the socket and try again using a new connection, but should limit
+ * the number of retries.  This is only returned if the server is
+ * authenticated, and only if ne_ssl_context_set_ech() was used. */
 int ne_sock_handshake(ne_socket *sock, ne_ssl_context *ctx,
                       const char *hostname, unsigned int flags);
 

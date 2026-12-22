@@ -346,6 +346,7 @@ ne_ssl_context_get_flag
 ne_ssl_context_keypair
 ne_ssl_context_set_ccprovide
 ne_ssl_context_set_clicert
+ne_ssl_context_set_ech
 ne_ssl_context_set_flag
 ne_ssl_context_set_verify
 ne_ssl_context_set_versions
