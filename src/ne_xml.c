@@ -689,6 +689,12 @@ void ne_xml_destroy(ne_xml_parser *p)
     XML_ParserFree(p->parser);
     if (p->encoding) ne_free(p->encoding);
 #else
+    /* libxml2 creates a document to store any entity declarations,
+     * which is not freed with the parser context. */
+    if (p->parser->myDoc) {
+        xmlFreeDoc(p->parser->myDoc);
+        p->parser->myDoc = NULL;
+    }
     xmlFreeParserCtxt(p->parser);
 #endif
 
