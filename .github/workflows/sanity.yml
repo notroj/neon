@@ -1,13 +1,10 @@
 name: Build sanity and docs checks
 
 on:
+  workflow_dispatch:
   push:
-    branches:
-    - master
-    - '*.x'
-    paths-ignore:
-    - '**/*.md'
-    - '!SECURITY.md'
+    tags:
+    - '[0-9]*'
   pull_request:
     branches:
     - master
