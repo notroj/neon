@@ -850,13 +850,6 @@ AC_CHECK_TYPES(socklen_t,,
 #endif
 ])
 
-AC_CHECK_MEMBERS([struct tm.tm_gmtoff, struct tm.__tm_gmtoff],,,
-  [#include <time.h>])
-
-if test ${ac_cv_member_struct_tm_tm_gmtoff}${ac_cv_member_struct_tm___tm_gmtoff}${ne_cv_cc_timezone} = nonono; then
-  AC_MSG_WARN([no timezone handling in date parsing on this platform])
-fi
-
 ifdef([neon_no_zlib], 
   [NE_DISABLE_SUPPORT(ZLIB, [zlib not supported])],
   [NEON_ZLIB()])
