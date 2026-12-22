@@ -77,9 +77,13 @@ jobs:
                        ${{matrix.conf-ssl}} ${{matrix.conf-memleak}}
                        ${{matrix.conf-debug}} ${{matrix.conf-gssapi}}
     - run: make -j`nproc`
+    # Name core files as expected by test/ci-backtrace.sh.
+    - run: sudo sysctl -w kernel.core_pattern=core.%e.%p
     - run: make -j`nproc` check TEST_QUIET=0 TEST_COLOUR=1 TEST_CONNECT_TIMEOUT=192.0.2.1
     - if: failure()
       run: if test -f test/debug.log; then cat test/debug.log; fi
+    - if: failure()
+      run: sudo apt-get update && sudo apt-get -y install gdb && sh test/ci-backtrace.sh
     - run: test/checksyms.sh src/.libs/libneon.so
       if: ${{ matrix.conf-debug == '--enable-debug' && matrix.conf-shared != '--enable-static' && matrix.conf-memleak == '--disable-memleak' }}
 
@@ -92,6 +96,8 @@ jobs:
                 "fedora:latest"]
     container:
       image: ${{ matrix.image }}
+      # Needed to set the core_pattern sysctl.
+      options: --privileged
     steps:
       - run: dnf update -y && dnf install -y autoconf make expat-devel
                   openssl openssl-devel krb5-devel libtool zlib-devel gawk
@@ -103,4 +109,10 @@ jobs:
                          ${{ contains(matrix.image, 'fedora') && '--with-libntlm' || '' }}
                          --enable-warnings=error --without-pakchois
       - run: make -j`nproc`
+      # Name core files as expected by test/ci-backtrace.sh.
+      - run: echo core.%e.%p > /proc/sys/kernel/core_pattern
       - run: make -j`nproc` check TEST_QUIET=0 TEST_COLOUR=1 TEST_CONNECT_TIMEOUT=192.0.2.1
+      - if: failure()
+        run: if test -f test/debug.log; then cat test/debug.log; fi
+      - if: failure()
+        run: dnf install -y gdb && sh test/ci-backtrace.sh
