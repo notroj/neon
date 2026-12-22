@@ -152,6 +152,7 @@ ne_uri_cmp
 ne_uri_copy
 ne_uri_defaultport
 ne_uri_free
+ne_uri_normalize
 ne_uri_parse
 ne_uri_resolve
 ne_uri_unparse
