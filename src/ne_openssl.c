@@ -82,6 +82,8 @@
 /* Backwards compatibility for <1.1.1. */
 #define TLS_client_method SSLv23_client_method
 #define TLS_server_method SSLv23_server_method
+/* Only used for debugging. */
+#define SSL_SESSION_is_resumable(sess) (1)
 #endif
 
 struct ne_ssl_dname_s {
@@ -1015,7 +1017,16 @@ ne_ssl_client_cert *ne_ssl_clicert_fromuri(const char *uri,
     return cc;
 }
 
-#endif
+#else /* !HAVE_OPENSSL111 */
+
+ne_ssl_client_cert *ne_ssl_clicert_fromuri(const char *uri,
+                                           unsigned int flags)
+{
+    errno = ENOTSUP;
+    return NULL;
+}
+
+#endif /* HAVE_OPENSSL111 */
 
 #ifdef HAVE_PAKCHOIS
 static ne_ssl_client_cert *clicert_from_keypair(X509 *cert, EVP_PKEY *key)

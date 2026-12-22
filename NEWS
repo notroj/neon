@@ -38,6 +38,7 @@ Changes in release 0.38.0:
  - reject non-numeric status codes in ICY responses
  - fix crash with GnuTLS if the default priorities cannot be set
  - fix build with expat 2.9.0 and -Werror
+ - fix link failures using OpenSSL 1.0.2 or 1.1.0
  - fix link failure using lld (Khem Raj)
  - fix symbols missing from the export list for Windows DLL builds
  - fix installing docs in VPATH builds (#256)
