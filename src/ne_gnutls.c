@@ -88,6 +88,13 @@ struct ne_ssl_client_cert_s {
     ne_ssl_certificate cert;
     gnutls_x509_privkey_t pkey;
     char *friendly_name;
+#ifdef HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2
+    /* The private key and cert as passed to GnuTLS in a handshake.
+     * These are not freed by GnuTLS, so are created when first needed
+     * and retained for later handshakes. */
+    gnutls_privkey_t hs_pkey;
+    gnutls_pcert_st *hs_pcert;
+#endif
 #ifdef HAVE_GNUTLS_PRIVKEY_IMPORT_EXT
     /* Signing callback & userdata provided by ne_pkcs11.c.  It would
      * be better to rewrite the whole module to use gnutls_privkey_t
@@ -333,6 +340,13 @@ int ne_ssl_dname_cmp(const ne_ssl_dname *dn1, const ne_ssl_dname *dn2)
 
 void ne_ssl_clicert_free(ne_ssl_client_cert *cc)
 {
+#ifdef HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2
+    if (cc->hs_pkey) gnutls_privkey_deinit(cc->hs_pkey);
+    if (cc->hs_pcert) {
+        gnutls_pcert_deinit(cc->hs_pcert);
+        ne_free(cc->hs_pcert);
+    }
+#endif
     if (cc->p12)
         gnutls_pkcs12_deinit(cc->p12);
     if (cc->decrypted) {
@@ -528,6 +542,60 @@ dup_error:
     return NULL;
 }    
 
+#ifdef HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2
+/* Import the private key for 'cc' into 'pkey', returning zero on
+ * success or a GnuTLS error code. */
+static int clicert_import_privkey(ne_ssl_client_cert *cc,
+                                  gnutls_privkey_t pkey)
+{
+#ifdef HAVE_GNUTLS_PRIVKEY_IMPORT_EXT
+    if (cc->sign_func) {
+        int algo = gnutls_x509_crt_get_pk_algorithm(cc->cert.subject, NULL);
+        NE_DEBUG(NE_DBG_SSL, "ssl: Signing for %s.\n", gnutls_pk_algorithm_get_name(algo));
+
+        return gnutls_privkey_import_ext(pkey, algo, cc->sign_ud,
+                                         cc->sign_func, NULL, 0);
+    }
+#endif
+    if (cc->keyless) {
+        return GNUTLS_E_UNSUPPORTED_CERTIFICATE_TYPE;
+    }
+
+    return gnutls_privkey_import_x509(pkey, cc->pkey, 0);
+}
+
+/* Set up the private key and cert for use in a handshake, if not
+ * already done. Returns zero on success or a GnuTLS error code. */
+static int clicert_handshake_init(ne_ssl_client_cert *cc)
+{
+    int ret;
+
+    if (!cc->hs_pkey) {
+        gnutls_privkey_t pkey;
+
+        if ((ret = gnutls_privkey_init(&pkey)) != 0) return ret;
+
+        if ((ret = clicert_import_privkey(cc, pkey)) != 0) {
+            gnutls_privkey_deinit(pkey);
+            return ret;
+        }
+        cc->hs_pkey = pkey;
+    }
+
+    if (!cc->hs_pcert) {
+        gnutls_pcert_st *pcert = ne_calloc(sizeof *pcert);
+
+        if ((ret = gnutls_pcert_import_x509(pcert, cc->cert.subject, 0)) != 0) {
+            ne_free(pcert);
+            return ret;
+        }
+        cc->hs_pcert = pcert;
+    }
+
+    return 0;
+}
+#endif
+
 /* Callback invoked when the SSL server requests a client certificate.  */
 static int provide_client_cert(gnutls_session_t session,
                                const gnutls_datum_t *req_ca_rdn, int nreqs,
@@ -605,28 +673,8 @@ static int provide_client_cert(gnutls_session_t session,
         ne_ssl_client_cert *cc = ctx->client_cert;
 
         if (type == GNUTLS_CRT_X509 && (cc->pkey || cc->keyless)) {
-            int ret;
-
 #ifdef HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2
-            *pkey = gnutls_malloc(sizeof *pkey);
-            gnutls_privkey_init(pkey);
-
-#ifdef HAVE_GNUTLS_PRIVKEY_IMPORT_EXT
-            if (cc->sign_func) {
-                int algo = gnutls_x509_crt_get_pk_algorithm(cc->cert.subject, NULL);
-                NE_DEBUG(NE_DBG_SSL, "ssl: Signing for %s.\n", gnutls_pk_algorithm_get_name(algo));
-                         
-                ret = gnutls_privkey_import_ext(*pkey, algo, cc->sign_ud,
-                                                cc->sign_func, NULL, 0);
-            }
-            else
-#endif
-            if (cc->keyless) {
-                ret = GNUTLS_E_UNSUPPORTED_CERTIFICATE_TYPE;
-            }
-            else {
-                ret = gnutls_privkey_import_x509(*pkey, cc->pkey, 0);
-            }
+            int ret = clicert_handshake_init(cc);
 
             if (ret) {
                 NE_DEBUG(NE_DBG_SSL, "ssl: Failed to import private key: %s.\n", gnutls_strerror(ret));
@@ -634,9 +682,9 @@ static int provide_client_cert(gnutls_session_t session,
                                   gnutls_strerror(ret));
                 return ret;
             }
-            
-            *pcert = gnutls_calloc(1, sizeof **pcert);
-            gnutls_pcert_import_x509(*pcert, cc->cert.subject, 0);
+
+            *pkey = cc->hs_pkey;
+            *pcert = cc->hs_pcert;
             *pcert_length = 1;
 #else /* !HAVE_GNUTLS_CERTIFICATE_SET_RETRIEVE_FUNCTION2 */
             st->cert_type = type;

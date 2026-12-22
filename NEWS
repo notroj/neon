@@ -1,3 +1,8 @@
+Changes in release 0.38.0:
+* Bug fixes:
+ - fix memory leak for each handshake using a client certificate
+   with GnuTLS
+
 Changes in release 0.37.1:
 * Bug fixes:
  - fix compile warnings with OpenSSL 4.0.0-alpha1
