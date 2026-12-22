@@ -267,36 +267,6 @@ static void print_error(int errnum, char *buffer, size_t buflen)
 #define set_strerror(s, e) ne_strerror((e), (s)->error, sizeof (s)->error)
 #endif
 
-#ifdef HAVE_OPENSSL
-/* Seed the SSL PRNG, if necessary; returns non-zero on failure. */
-static int seed_ssl_prng(void)
-{
-    /* Check whether the PRNG has already been seeded. */
-    if (RAND_status() == 1)
-	return 0;
-
-#if defined(EGD_PATH)
-    NE_DEBUG(NE_DBG_SOCKET, "Seeding PRNG from " EGD_PATH "...\n");
-    if (RAND_egd(EGD_PATH) != -1)
-	return 0;
-#elif defined(ENABLE_EGD)
-    {
-	static const char *paths[] = { "/var/run/egd-pool", "/dev/egd-pool",
-				       "/etc/egd-pool", "/etc/entropy" };
-	size_t n;
-	for (n = 0; n < sizeof(paths) / sizeof(char *); n++) {
-	    NE_DEBUG(NE_DBG_SOCKET, "Seeding PRNG from %s...\n", paths[n]);
-	    if (RAND_egd(paths[n]) != -1)
-		return 0;
-	}
-    }
-#endif /* EGD_PATH */
-
-    NE_DEBUG(NE_DBG_SOCKET, "No entropy source found; could not seed PRNG.\n");
-    return -1;
-}
-#endif /* HAVE_OPENSSL */
-
 #ifdef USE_CHECK_IPV6
 static int ipv6_disabled = 0;
 
@@ -2085,7 +2055,7 @@ int ne_sock_handshake(ne_socket *sock, ne_ssl_context *ctx,
 #if defined(HAVE_OPENSSL)
     SSL *ssl;
 
-    if (seed_ssl_prng()) {
+    if (RAND_status() != 1) {
 	set_error(sock, _("SSL disabled due to lack of entropy"));
 	return NE_SOCK_ERROR;
     }
@@ -2105,7 +2075,6 @@ int ne_sock_handshake(ne_socket *sock, ne_ssl_context *ctx,
     SSL_set_fd(ssl, sock->fd);
     sock->ops = &iofns_ssl;
 
-#ifdef SSL_set_tlsext_host_name
     if (hostname) {
         /* Try to enable SNI, but ignore failure (should only fail for
          * >255 char hostnames, which are probably not legal
@@ -2114,7 +2083,6 @@ int ne_sock_handshake(ne_socket *sock, ne_ssl_context *ctx,
             ERR_clear_error();
         }
     }
-#endif
 
     if (ctx->sess) {
         ret = SSL_set_session(ssl, ctx->sess);
@@ -2275,10 +2243,8 @@ enum ne_ssl_protocol ne_sock_getproto(ne_socket *sock)
             return NE_SSL_PROTO_TLS_1_0;
         case TLS1_1_VERSION:
             return NE_SSL_PROTO_TLS_1_1;
-#ifdef TLS1_2_VERSION
         case TLS1_2_VERSION:
             return NE_SSL_PROTO_TLS_1_2;
-#endif
 #ifdef TLS1_3_VERSION
         case TLS1_3_VERSION:
             return NE_SSL_PROTO_TLS_1_3;

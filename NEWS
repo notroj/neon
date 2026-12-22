@@ -20,7 +20,8 @@ Changes in release 0.38.0:
    two labels, and will not match a label containing an underscore
  - the commonName in a server certificate is no longer used to match
    the server hostname if using OpenSSL 4.1 or later
- - OpenSSL 1.0.2 or later is now required for OpenSSL support
+ - OpenSSL 1.0.2 or later is now required for OpenSSL support; the
+   --with-egd configure option is removed
 * Bug fixes:
  - fix memory leak for each new SSL session with OpenSSL, a regression
    since 0.35.0 (Martin Prikryl)
