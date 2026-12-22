@@ -162,6 +162,12 @@ static int compares(void)
     ON(ne_path_compare(alpha, alpha) != 0);
     ON(ne_path_compare("/a/b/c/d", "/a/b/c/") == 0);
 
+    /* Paths are case-sensitive. */
+    ON(ne_path_compare("/Foo", "/foo") == 0);
+    ON(ne_path_compare("/foo/", "/Foo") == 0);
+    ON(ne_path_compare("/Foo", "/foo/") == 0);
+    ON(ne_path_compare("/%46oo", "/foo") == 0);
+
     /* Percent-encoding differences, see issues #176 and #181. */
     ON(ne_path_compare("/aa%27s%20b/", "/aa's%20b/") != 0);
     ON(ne_path_compare("/aa's%20b", "/aa%27s%20b/") != 0);

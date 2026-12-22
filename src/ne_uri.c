@@ -771,7 +771,7 @@ static char *normalize_path(const char *path)
 /* Compare normalized paths, ignoring any trailing slash. */
 static int compare_paths(const char *a, const char *b)
 {
-    int ret = ne_strcasecmp(a, b);
+    int ret = strcmp(a, b);
     if (ret) {
         /* This logic says: "If the lengths of the two URIs differ by
          * exactly one, and the LONGER of the two URIs has a trailing
@@ -783,7 +783,7 @@ static int compare_paths(const char *a, const char *b)
             || (trailb && !traila && lenb == lena + 1)) {
             /* Compare them, ignoring the trailing slash on the longer
              * URI */
-            if (strncasecmp(a, b, lena < lenb ? lena : lenb) == 0)
+            if (strncmp(a, b, lena < lenb ? lena : lenb) == 0)
                 ret = 0;
         }
     }
