@@ -331,7 +331,9 @@ EOF
   # is done before the token is first used, OpenSSL caches the lack
   # of any signature algorithms from the provider. PINs are cached
   # since the provider can't otherwise get the PIN during a handshake
-  # for the always-authenticate key.
+  # for the always-authenticate key. The "no-deinit" quirk is needed
+  # since SoftHSM's exit handlers run before those of OpenSSL, so
+  # finalizing the module at exit is a use-after-free.
   if [ -f softhsm2.conf -a -f "${P11PROV}" -a -n "${P11MOD}" ]; then
     cat > openssl-p11.conf <<EOF
 openssl_conf = openssl_init
@@ -350,6 +352,7 @@ activate = 1
 module = ${P11PROV}
 pkcs11-module-path = ${P11MOD}
 pkcs11-module-load-behavior = early
+pkcs11-module-quirks = no-deinit
 pkcs11-module-cache-pins = cache
 activate = 1
 EOF
