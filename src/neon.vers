@@ -85,3 +85,8 @@ NEON_0_38 {
     ne_sock_set_intr;
     ne_uri_normalize;
 };
+
+NEON_0_39 {
+    ne_addr_getdata;
+    ne_addr_ttl;
+};

@@ -867,6 +867,7 @@ NEON_SSL()
 NEON_GSSAPI()
 NEON_NTLM()
 NEON_LIBPROXY()
+NEON_LDNS()
 
 AC_SUBST(NEON_CFLAGS)
 AC_SUBST(NEON_LIBS)
@@ -1303,6 +1304,23 @@ else
 fi
 ])
 
+dnl Check for ldns, used for HTTPS (service binding) record lookups.
+AC_DEFUN([NEON_LDNS], [
+AC_ARG_WITH(ldns, AS_HELP_STRING(--without-ldns, disable ldns support))
+if test "x$with_ldns" = "xno"; then
+   NE_DISABLE_SUPPORT(LDNS, [ldns support not enabled])
+else
+   # Require 1.8.2+ for ldns_rdf2buffer_str_svcparams()
+   NE_PKG_CONFIG_MINVER(NE_LDNS, ldns, [1.8.2],
+     [CPPFLAGS="$CPPFLAGS $NE_LDNS_CFLAGS"
+      NEON_LIBS="$NEON_LIBS ${NE_LDNS_LIBS}"
+      NE_ENABLE_SUPPORT(LDNS, [ldns support enabled using ldns $NE_LDNS_VERSION])],
+     [if test "x$with_ldns" = "xyes"; then
+         AC_MSG_ERROR([ldns 1.8.2 or later is required for --with-ldns])
+      fi
+      NE_DISABLE_SUPPORT(LDNS, [ldns support not enabled])])
+fi
+])
 
 dnl Adds an --enable-warnings argument to configure to allow enabling
 dnl compiler warnings

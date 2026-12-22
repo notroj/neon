@@ -112,6 +112,10 @@
 #include <gnutls/gnutls.h>
 #endif
 
+#ifdef NE_HAVE_LDNS
+#include <ldns/ldns.h>
+#endif
+
 #define NE_INET_ADDR_DEFINED
 /* A slightly ugly hack: change the ne_inet_addr definition to be the
  * real address type used.  The API only exposes ne_inet_addr as a
@@ -236,8 +240,25 @@ struct ne_socket_s {
     char error[192];
 };
 
-/* ne_sock_addr represents an Internet address. */
+#ifdef NE_HAVE_LDNS
+/* A service binding from an HTTPS record. */
+struct svcb {
+    ne_addr_data data;
+    char *target, *params;
+    unsigned char *alpn, *ech;
+    unsigned int ttl;
+    struct svcb *next;
+};
+#endif
+
+/* ne_sock_addr represents an Internet address, or if NE_ADDR_HTTPS is
+ * used, a set of service bindings. */
 struct ne_sock_addr_s {
+    int https; /* non-zero if NE_ADDR_HTTPS was used. */
+#ifdef NE_HAVE_LDNS
+    /* List ordered by priority, and the current record. */
+    struct svcb *svcb, *svcb_cursor;
+#endif
 #ifdef USE_GETADDRINFO
     struct addrinfo *result, *cursor;
 #else
@@ -1071,6 +1092,265 @@ ssize_t ne_sock_fullread(ne_socket *sock, char *buffer, size_t buflen)
 extern int h_errno;
 #endif
 
+#ifdef NE_HAVE_LDNS
+
+/* Timeout for each DNS query in seconds, and the number of times each
+ * nameserver is tried. */
+#define HTTPS_TIMEOUT (2)
+#define HTTPS_TRIES (2)
+
+/* Maximum number of AliasMode records which will be followed. */
+#define HTTPS_MAX_ALIAS (8)
+
+static void free_svcb(struct svcb *sb)
+{
+    while (sb) {
+        struct svcb *next = sb->next;
+
+        /* Allocated by ldns. */
+        if (sb->target) free(sb->target);
+        if (sb->params) free(sb->params);
+        if (sb->alpn) ne_free(sb->alpn);
+        if (sb->ech) ne_free(sb->ech);
+        ne_free(sb);
+        sb = next;
+    }
+}
+
+/* Returns non-zero if ALPN SvcParamValue (list, len) is valid, i.e. is
+ * a non-empty sequence of <uint8 length> <protocol ID> where no ID is
+ * empty. */
+static int valid_alpn(const unsigned char *list, size_t len)
+{
+    if (len == 0) return 0;
+
+    while (len > 0) {
+        size_t idlen = *list++;
+
+        if (idlen == 0 || idlen > --len) return 0;
+        list += idlen;
+        len -= idlen;
+    }
+
+    return 1;
+}
+
+/* Return copy of SvcParamValue (data, len). */
+static unsigned char *copy_param(const unsigned char *data, size_t len)
+{
+    return memcpy(ne_malloc(len), data, len);
+}
+
+/* Parse the SvcParams in wire format, (data, len), which is a
+ * sequence of <uint16 key> <uint16 length> <value> per RFC 9460.
+ * Returns non-zero if the record must be ignored. */
+static int parse_svcparams(struct svcb *sb, const unsigned char *data,
+                           size_t len)
+{
+    while (len > 0) {
+        unsigned int key;
+        size_t vlen, n;
+
+        if (len < 4) return -1;
+        key = ldns_read_uint16(data);
+        vlen = ldns_read_uint16(data + 2);
+        data += 4;
+        len -= 4;
+        if (vlen > len) return -1;
+
+        switch (key) {
+        case LDNS_SVCPARAM_KEY_MANDATORY:
+            if (vlen == 0 || vlen % 2) return -1;
+            /* The record must be ignored if any unrecognized
+             * parameter is mandatory. */
+            for (n = 0; n < vlen; n += 2) {
+                unsigned int mkey = ldns_read_uint16(data + n);
+
+                if (mkey == LDNS_SVCPARAM_KEY_MANDATORY
+                    || mkey > LDNS_SVCPARAM_KEY_IPV6HINT)
+                    return -1;
+            }
+            break;
+        case LDNS_SVCPARAM_KEY_ALPN:
+            if (!valid_alpn(data, vlen) || sb->alpn) return -1;
+            sb->data.svcb.alpn = sb->alpn = copy_param(data, vlen);
+            sb->data.svcb.alpnlen = vlen;
+            break;
+        case LDNS_SVCPARAM_KEY_NO_DEFAULT_ALPN:
+            sb->data.svcb.no_default_alpn = 1;
+            break;
+        case LDNS_SVCPARAM_KEY_PORT:
+            if (vlen != 2) return -1;
+            sb->data.svcb.port = ldns_read_uint16(data);
+            break;
+        case LDNS_SVCPARAM_KEY_ECH:
+            if (vlen == 0 || sb->ech) return -1;
+            sb->data.svcb.ech = sb->ech = copy_param(data, vlen);
+            sb->data.svcb.echlen = vlen;
+            break;
+        default:
+            break;
+        }
+
+        data += vlen;
+        len -= vlen;
+    }
+
+    return 0;
+}
+
+/* Parse an HTTPS record, which should comprise three RDFs: priority,
+ * TargetName, and optionally SvcParams.  Returns NULL if the record
+ * is not usable. */
+static struct svcb *parse_svcb(ldns_rr *rr)
+{
+    size_t count = ldns_rr_rd_count(rr);
+    ldns_rdf *prio, *target, *params;
+    struct svcb *sb;
+
+    if (count < 2) return NULL;
+
+    prio = ldns_rr_rdf(rr, 0);
+    target = ldns_rr_rdf(rr, 1);
+    params = count > 2 ? ldns_rr_rdf(rr, 2) : NULL;
+
+    if (ldns_rdf_get_type(prio) != LDNS_RDF_TYPE_INT16
+        || ldns_rdf_get_type(target) != LDNS_RDF_TYPE_DNAME
+        || (params && ldns_rdf_get_type(params) != LDNS_RDF_TYPE_SVCPARAMS))
+        return NULL;
+
+    sb = ne_calloc(sizeof *sb);
+    sb->ttl = ldns_rr_ttl(rr);
+    sb->data.svcb.priority = ldns_rdf2native_int16(prio);
+
+    /* For ServiceMode, "." means the owner name; for AliasMode it
+     * means that the service is not available. */
+    if (ldns_dname_label_count(target) == 0 && sb->data.svcb.priority > 0)
+        target = ldns_rr_owner(rr);
+
+    sb->target = ldns_rdf2str(target);
+
+    /* SvcParams must be ignored in AliasMode. */
+    if (sb->target && sb->data.svcb.priority > 0 && params) {
+        ldns_buffer *buf = ldns_buffer_new(256);
+
+        if (buf) {
+            if (ldns_rdf2buffer_str_svcparams(buf, params) == LDNS_STATUS_OK)
+                sb->params = ldns_buffer2str(buf);
+            ldns_buffer_free(buf);
+        }
+    }
+
+    if (sb->target == NULL
+        || (sb->data.svcb.priority > 0 && params
+            && parse_svcparams(sb, ldns_rdf_data(params),
+                               ldns_rdf_size(params)))) {
+        NE_DEBUG(NE_DBG_SOCKET, "addr: Ignoring unusable HTTPS record.\n");
+        free_svcb(sb);
+        return NULL;
+    }
+
+    /* Remove the trailing dot, for consistency with other uses of
+     * hostnames. */
+    if (sb->target[0] && sb->target[1])
+        sb->target[strlen(sb->target) - 1] = '\0';
+
+    sb->data.svcb.target = sb->target;
+    sb->data.svcb.params = sb->params;
+
+    NE_DEBUG(NE_DBG_SOCKET, "addr: HTTPS record: %u %s %s\n",
+             sb->data.svcb.priority, sb->target,
+             sb->params ? sb->params : "");
+    return sb;
+}
+
+/* Look up the HTTPS records for 'name' using the resolver.  Returns an
+ * error, or LDNS_STATUS_OK with *head set to a (non-empty) list in
+ * priority order. */
+static ldns_status query_https(ldns_resolver *res, const char *name,
+                               struct svcb **head)
+{
+    ldns_rdf *domain = ldns_dname_new_frm_str(name);
+    ldns_rr_list *rrs;
+    ldns_pkt *pkt = NULL;
+    ldns_status ret;
+    size_t n;
+
+    if (domain == NULL) return LDNS_STATUS_INVALID_STR;
+
+    /* The name is always used as-is, without applying the resolver
+     * search list. */
+    ret = ldns_resolver_send(&pkt, res, domain, LDNS_RR_TYPE_HTTPS,
+                             LDNS_RR_CLASS_IN, LDNS_RD);
+    ldns_rdf_deep_free(domain);
+    if (ret != LDNS_STATUS_OK) return ret;
+    if (pkt == NULL) return LDNS_STATUS_NETWORK_ERR;
+
+    /* This returns a copy of the records. */
+    rrs = ldns_pkt_rr_list_by_type(pkt, LDNS_RR_TYPE_HTTPS,
+                                   LDNS_SECTION_ANSWER);
+
+    for (n = 0; n < ldns_rr_list_rr_count(rrs); n++) {
+        struct svcb **pos = head, *sb = parse_svcb(ldns_rr_list_rr(rrs, n));
+
+        if (!sb) continue;
+
+        while (*pos
+               && (*pos)->data.svcb.priority <= sb->data.svcb.priority)
+            pos = &(*pos)->next;
+        sb->next = *pos;
+        *pos = sb;
+    }
+
+    ldns_rr_list_deep_free(rrs);
+    ldns_pkt_free(pkt);
+
+    return *head ? LDNS_STATUS_OK : LDNS_STATUS_NO_DATA;
+}
+
+/* Look up HTTPS records for hostname, following any AliasMode
+ * records. */
+static ldns_status resolve_https(const char *hostname, struct svcb **list)
+{
+    ldns_resolver *res;
+    ldns_status ret;
+    struct timeval tv = { HTTPS_TIMEOUT, 0 };
+    char *name;
+    int count = 0;
+
+    ret = ldns_resolver_new_frm_file(&res, NULL);
+    if (ret != LDNS_STATUS_OK) return ret;
+
+    ldns_resolver_set_timeout(res, tv);
+    ldns_resolver_set_retry(res, HTTPS_TRIES);
+    ldns_resolver_set_retrans(res, 0);
+
+    name = ne_strdup(hostname);
+
+    do {
+        *list = NULL;
+        ret = query_https(res, name, list);
+        ne_free(name);
+        name = NULL;
+
+        /* If there is an AliasMode record, any others are ignored. */
+        if (ret == LDNS_STATUS_OK && (*list)->data.svcb.priority == 0) {
+            name = ne_strdup((*list)->target);
+            free_svcb(*list);
+            *list = NULL;
+            ret = LDNS_STATUS_NO_DATA;
+        }
+    } while (name && strcmp(name, ".") != 0 && ++count <= HTTPS_MAX_ALIAS);
+
+    if (name) ne_free(name);
+    ldns_resolver_deep_free(res);
+
+    NE_DEBUG(NE_DBG_SOCKET, "addr: HTTPS lookup for %s: %s\n", hostname,
+             ldns_get_errorstr_by_id(ret));
+    return ret;
+}
+#endif
+
 /* This implementation does not attempt to support IPv6 using
  * gethostbyname2 et al.  */
 ne_sock_addr *ne_addr_resolve(const char *hostname, int flags)
@@ -1079,6 +1359,23 @@ ne_sock_addr *ne_addr_resolve(const char *hostname, int flags)
 #ifdef USE_GETADDRINFO
     struct addrinfo hints = {0};
     const char *pnt;
+#else
+    in_addr_t laddr;
+    struct hostent *hp;
+#endif
+
+    if (flags & NE_ADDR_HTTPS) {
+        addr->https = 1;
+#ifdef NE_HAVE_LDNS
+        addr->errnum = resolve_https(hostname, &addr->svcb);
+        addr->svcb_cursor = addr->svcb;
+#else
+        addr->errnum = -1;
+#endif
+        return addr;
+    }
+
+#ifdef USE_GETADDRINFO
 
     hints.ai_socktype = SOCK_STREAM;
 
@@ -1109,9 +1406,6 @@ ne_sock_addr *ne_addr_resolve(const char *hostname, int flags)
 #endif
     }
 #else /* Use gethostbyname() */
-    in_addr_t laddr;
-    struct hostent *hp;
-    
     laddr = inet_addr(hostname);
     if (laddr == INADDR_NONE) {
 	hp = gethostbyname(hostname);
@@ -1153,6 +1447,27 @@ int ne_addr_result(const ne_sock_addr *addr)
     return addr->errnum;
 }
 
+unsigned int ne_addr_ttl(const ne_sock_addr *addr)
+{
+#ifdef NE_HAVE_LDNS
+    if (addr->svcb_cursor) return addr->svcb_cursor->ttl;
+#endif
+    return 0;
+}
+
+const ne_addr_data *ne_addr_getdata(ne_sock_addr *addr, ne_addr_data_type type)
+{
+#ifdef NE_HAVE_LDNS
+    if (type == NE_ADDR_SVCB && addr->svcb_cursor)
+        return &addr->svcb_cursor->data;
+#endif
+    return NULL;
+}
+
+/* Placeholder returned by ne_addr_first() and ne_addr_next() for a
+ * record which is not an address. */
+static const ne_inet_addr no_address;
+
 const char *ne_addr_canonical(const ne_sock_addr *addr)
 {
 #ifdef USE_GETADDRINFO
@@ -1164,6 +1479,13 @@ const char *ne_addr_canonical(const ne_sock_addr *addr)
 
 const ne_inet_addr *ne_addr_first(ne_sock_addr *addr)
 {
+    if (addr->https) {
+#ifdef NE_HAVE_LDNS
+        addr->svcb_cursor = addr->svcb;
+#endif
+        return &no_address;
+    }
+
 #ifdef USE_GETADDRINFO
     addr->cursor = addr->result->ai_next;
     return addr->result;
@@ -1176,10 +1498,23 @@ const ne_inet_addr *ne_addr_first(ne_sock_addr *addr)
 const ne_inet_addr *ne_addr_next(ne_sock_addr *addr)
 {
 #ifdef USE_GETADDRINFO
-    struct addrinfo *ret = addr->cursor;
-    if (addr->cursor) addr->cursor = addr->cursor->ai_next;
+    struct addrinfo *ret;
 #else
     struct in_addr *ret;
+#endif
+
+    if (addr->https) {
+#ifdef NE_HAVE_LDNS
+        if (addr->svcb_cursor) addr->svcb_cursor = addr->svcb_cursor->next;
+        if (addr->svcb_cursor) return &no_address;
+#endif
+        return NULL;
+    }
+
+#ifdef USE_GETADDRINFO
+    ret = addr->cursor;
+    if (addr->cursor) addr->cursor = addr->cursor->ai_next;
+#else
     if (++addr->cursor < addr->count)
 	ret = &addr->addrs[addr->cursor];
     else
@@ -1190,6 +1525,15 @@ const ne_inet_addr *ne_addr_next(ne_sock_addr *addr)
 
 char *ne_addr_error(const ne_sock_addr *addr, char *buf, size_t bufsiz)
 {
+    if (addr->https) {
+#ifdef NE_HAVE_LDNS
+        ne_strnzcpy(buf, ldns_get_errorstr_by_id(addr->errnum), bufsiz);
+#else
+        ne_strnzcpy(buf, _("HTTPS record lookup is not supported"), bufsiz);
+#endif
+        return buf;
+    }
+
 #ifdef WIN32
     print_error(addr->errnum, buf, bufsiz);
 #else
@@ -1370,6 +1714,9 @@ char *ne_iaddr_get_scope(const ne_inet_addr *ia)
 
 void ne_addr_destroy(ne_sock_addr *addr)
 {
+#ifdef NE_HAVE_LDNS
+    free_svcb(addr->svcb);
+#endif
 #ifdef USE_GETADDRINFO
     /* Note that ->result is only valid for successful invocations of
      * getaddrinfo. */
@@ -2124,9 +2471,10 @@ int ne_sock_handshake(ne_socket *sock, ne_ssl_context *ctx,
     ret = SSL_connect(ssl);
     if (ret != 1) {
 	error_ossl(sock, ret);
+	ret = NE_SOCK_ERROR;
 	SSL_free(ssl);
 	sock_ssl(sock) = NULL;
-	return NE_SOCK_ERROR;
+	return ret;
     }
 #elif defined(HAVE_GNUTLS)
     sock->ssl.context = ctx;

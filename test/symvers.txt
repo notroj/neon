@@ -21,9 +21,11 @@ ne_addr_canonical@@NEON_0_30
 ne_addr_destroy
 ne_addr_error
 ne_addr_first
+ne_addr_getdata@@NEON_0_39
 ne_addr_next
 ne_addr_resolve
 ne_addr_result
+ne_addr_ttl@@NEON_0_39
 ne_ascii_to_md5
 ne_asctime_parse
 ne_base64

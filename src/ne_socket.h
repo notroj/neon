@@ -67,11 +67,24 @@ int ne_sock_init(void);
  * times to ne_sock_init() for the process. */
 void ne_sock_exit(void);
 
-#define NE_ADDR_CANON (0x01)
+/* Flags for ne_addr_resolve(): */
+#define NE_ADDR_CANON (0x01) /* determine the canonical name. */
+#define NE_ADDR_HTTPS (0x02) /* look up HTTPS records (RFC 9460) rather
+                              * than addresses. */
+
 /* Resolve the given hostname. Hex string IPv6 addresses (e.g. `::1')
  * may be enclosed in brackets (e.g. `[::1]').  'flags' should be
  * zero, or if NE_ADDR_CANON is passed, the canonical name for the
- * hostname will be determined. */
+ * hostname will be determined.
+ *
+ * If NE_ADDR_HTTPS is passed, HTTPS records are looked up for the
+ * exact name given, following any alias. ne_addr_first() and
+ * ne_addr_next() must be used to iterate through the records, which
+ * are in priority order, but the ne_inet_addr returned must not be
+ * used; call ne_addr_getdata() with NE_ADDR_SVCB for each record.
+ * Any record which must be ignored per RFC 9460 is omitted, but the
+ * caller must check whether it supports the application protocols.
+ * The lookup fails if neon was not built with ldns support. */
 ne_sock_addr *ne_addr_resolve(const char *hostname, int flags);
 
 /* Returns zero if name resolution was successful, non-zero on
@@ -86,6 +99,44 @@ const ne_inet_addr *ne_addr_first(ne_sock_addr *addr);
 /* Returns the next network address associated with the 'addr' object,
  * or NULL if there are no more. */
 const ne_inet_addr *ne_addr_next(ne_sock_addr *addr);
+
+/* Types of data which can be retrieved by ne_addr_getdata(). */
+typedef enum {
+    NE_ADDR_SVCB = 0 /* service binding, if NE_ADDR_HTTPS was used. */
+} ne_addr_data_type;
+
+/* Data returned by ne_addr_getdata(). WARNING: the size of this union
+ * is not fixed by the ABI; it may be extended with additional members,
+ * and existing members may be extended. */
+typedef union ne_addr_data_u {
+    struct /* NE_ADDR_SVCB */ {
+        const char *target; /* hostname of the service */
+        unsigned int priority; /* lower values are preferred */
+        const char *params; /* all parameters in presentation format, or
+                             * NULL if there are none */
+        unsigned int port; /* port number, or zero if not specified */
+        const unsigned char *alpn; /* additional protocols supported, as
+                                    * a list of ALPN protocol IDs each
+                                    * preceded by a length byte, or NULL
+                                    * if not specified */
+        size_t alpnlen; /* length of alpn */
+        int no_default_alpn; /* non-zero if the default protocol for the
+                              * scheme is not supported unless listed */
+        const unsigned char *ech; /* ECHConfigList, or NULL if none */
+        size_t echlen; /* length of ech */
+    } svcb;
+} ne_addr_data;
+
+/* Returns data of given type for the current record, i.e. that most
+ * recently accessed by ne_addr_first() or ne_addr_next(), or NULL if
+ * no such data is available. The pointer returned is valid until
+ * ne_addr_destroy() is called. */
+const ne_addr_data *ne_addr_getdata(ne_sock_addr *addr,
+                                    ne_addr_data_type type);
+
+/* Returns the TTL in seconds of the current record, or zero if not
+ * available. Only available if NE_ADDR_HTTPS was used. */
+unsigned int ne_addr_ttl(const ne_sock_addr *addr);
 
 /* NB: the pointers returned by ne_addr_first and ne_addr_next are
  * valid until ne_addr_destroy is called for the corresponding

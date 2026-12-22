@@ -192,9 +192,11 @@ ne_addr_canonical
 ne_addr_destroy
 ne_addr_error
 ne_addr_first
+ne_addr_getdata
 ne_addr_next
 ne_addr_resolve
 ne_addr_result
+ne_addr_ttl
 ne_iaddr_cmp
 ne_iaddr_free
 ne_iaddr_get_scope
