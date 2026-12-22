@@ -56,21 +56,6 @@
 #include "ne_utils.h"
 #include "ne_privssl.h"
 
-/* OpenSSL 0.9.6 compatibility */
-#if OPENSSL_VERSION_NUMBER < 0x0090700fL
-#define PKCS12_unpack_authsafes M_PKCS12_unpack_authsafes
-#define PKCS12_unpack_p7data M_PKCS12_unpack_p7data
-/* cast away lack of const-ness */
-#define OBJ_cmp(a,b) OBJ_cmp((ASN1_OBJECT *)(a), (ASN1_OBJECT *)(b))
-#endif
-
-/* Second argument for d2i_X509() changed type in 0.9.8. */
-#if OPENSSL_VERSION_NUMBER < 0x0090800fL
-typedef unsigned char ne_d2i_uchar;
-#else
-typedef const unsigned char ne_d2i_uchar;
-#endif
-
 /* Convert a ASCII decimal pair into an integer. */
 #define FROM_DEC(p_) (10*((p_)[0]-'0') + (p_)[1]-'0')
 
@@ -605,11 +590,9 @@ ne_ssl_context *ne_ssl_context_create(int mode)
     else /* mode == NE_SSL_CTX_SERVER */ {
         char sidctx[128];
         ctx->ctx = SSL_CTX_new(TLS_server_method());
-#ifdef SSL_OP_NO_TICKET
         /* disable ticket support since it inhibits testing of session
          * caching. */
         SSL_CTX_set_options(ctx->ctx, SSL_OP_NO_TICKET);
-#endif
         ne_snprintf(sidctx, sizeof sidctx, "%s-%p", PACKAGE_NAME, ctx);
         SSL_CTX_set_session_id_context(ctx->ctx, (unsigned char *)sidctx,
                                        strlen(sidctx));
@@ -668,9 +651,7 @@ static int proto_to_native(enum ne_ssl_protocol proto)
     case NE_SSL_PROTO_SSL_3: return SSL3_VERSION;
     case NE_SSL_PROTO_TLS_1_0: return TLS1_VERSION;
     case NE_SSL_PROTO_TLS_1_1: return TLS1_1_VERSION;
-#ifdef TLS1_2_VERSION
     case NE_SSL_PROTO_TLS_1_2: return TLS1_2_VERSION;
-#endif
 #ifdef TLS1_3_VERSION
     case NE_SSL_PROTO_TLS_1_3: return TLS1_3_VERSION;
 #endif
@@ -845,7 +826,7 @@ static ne_ssl_client_cert *parse_client_cert(PKCS12 *p12)
 ne_ssl_client_cert *ne_ssl_clicert_import(const unsigned char *buffer, 
                                           size_t buflen)
 {
-    ne_d2i_uchar *p;
+    const unsigned char *p;
     PKCS12 *p12;
 
     p = buffer;
@@ -1051,7 +1032,7 @@ ne_ssl_client_cert *ne__ssl_clicert_exkey_import(const unsigned char *der,
                                                  size_t der_len,
                                                  const RSA_METHOD *method)
 {
-    ne_d2i_uchar *p;
+    const unsigned char *p;
     X509 *x5;
     EVP_PKEY *pubkey, *privkey;
     RSA *rsa;
@@ -1197,7 +1178,7 @@ int ne_ssl_cert_cmp(const ne_ssl_certificate *c1, const ne_ssl_certificate *c2)
 ne_ssl_certificate *ne_ssl_cert_import(const char *data)
 {
     unsigned char *der;
-    ne_d2i_uchar *p;
+    const unsigned char *p;
     size_t len;
     X509 *x5;
     
@@ -1327,10 +1308,8 @@ int ne_mknonce(unsigned char *nonce, size_t len, unsigned int flags)
 #ifdef WITH_OPENSSL_LOCKING
 /* Implementation of locking callbacks to make OpenSSL thread-safe.
  * If the OpenSSL API was better designed, this wouldn't be necessary.
- * In OpenSSL releases without CRYPTO_set_idptr_callback, it's not
- * possible to implement the locking in a POSIX-compliant way, since
- * it's necessary to cast from a pthread_t to an unsigned long at some
- * point.  */
+ * The locking is not implemented in a POSIX-compliant way, since it
+ * casts from a pthread_t to an unsigned long.  */
 
 #ifndef _WIN32
 static pthread_mutex_t *locks;
@@ -1339,20 +1318,18 @@ static HANDLE *locks;
 #endif
 static size_t num_locks;
 
-#ifndef HAVE_CRYPTO_SET_IDPTR_CALLBACK
 /* Named to be obvious when it shows up in a backtrace. */
 static unsigned long thread_id_neon(void)
 {
 #ifndef _WIN32
     /* This will break if pthread_t is a structure; upgrading OpenSSL
-     * >= 0.9.9 (which does not require this callback) is the only
+     * >= 1.1.0 (which does not require this callback) is the only
      * solution.  */
     return (unsigned long) pthread_self();
 #else
     return (unsigned long) GetCurrentThreadId();
 #endif
 }
-#endif
 
 /* Another great API design win for OpenSSL: no return value!  So if
  * the lock/unlock fails, all that can be done is to abort. */
@@ -1378,18 +1355,7 @@ static void thread_lock_neon(int mode, int n, const char *file, int line)
     }
 }
 
-/* ID_CALLBACK_IS_{NEON,OTHER} evaluate as true if the currently
- * registered OpenSSL ID callback is the neon function (_NEON), or has
- * been overwritten by some other app (_OTHER). */
-#ifdef HAVE_CRYPTO_SET_IDPTR_CALLBACK
-#define ID_CALLBACK_IS_OTHER (0)
-#define ID_CALLBACK_IS_NEON (1)
-#else
-#define ID_CALLBACK_IS_OTHER (CRYPTO_get_id_callback() != NULL)
-#define ID_CALLBACK_IS_NEON (CRYPTO_get_id_callback() == thread_id_neon)
-#endif
-        
-#endif /* NE_HAVE_TS_SSL && OPENSSL_VERSION_NUMBER < 1.1.1 */
+#endif /* WITH_OPENSSL_LOCKING */
 
 int ne__ssl_init(void)
 {
@@ -1405,19 +1371,17 @@ int ne__ssl_init(void)
      * other library will have a longer lifetime in the process than
      * neon.  If the library which has installed the callbacks is
      * unloaded, then all bets are off. */
-    if (ID_CALLBACK_IS_OTHER || CRYPTO_get_locking_callback() != NULL) {
+    if (CRYPTO_get_id_callback() != NULL
+        || CRYPTO_get_locking_callback() != NULL) {
         NE_DEBUG(NE_DBG_SOCKET, "ssl: OpenSSL thread-safety callbacks already installed.\n");
         NE_DEBUG(NE_DBG_SOCKET, "ssl: neon will not replace existing callbacks.\n");
-    } else {
+    }
+    else {
         size_t n;
 
         num_locks = CRYPTO_num_locks();
 
-        /* For releases where CRYPTO_set_idptr_callback is present,
-         * the default ID callback should be sufficient. */
-#ifndef HAVE_CRYPTO_SET_IDPTR_CALLBACK
         CRYPTO_set_id_callback(thread_id_neon);
-#endif
         CRYPTO_set_locking_callback(thread_lock_neon);
 
         locks = malloc(num_locks * sizeof *locks);
@@ -1451,12 +1415,10 @@ void ne__ssl_exit(void)
      * come along in the mean-time and trampled over the callbacks
      * installed by neon. */
     if (CRYPTO_get_locking_callback() == thread_lock_neon
-        && ID_CALLBACK_IS_NEON) {
+        && CRYPTO_get_id_callback() == thread_id_neon) {
         size_t n;
 
-#ifndef HAVE_CRYPTO_SET_IDPTR_CALLBACK
         CRYPTO_set_id_callback(NULL);
-#endif
         CRYPTO_set_locking_callback(NULL);
 
         for (n = 0; n < num_locks; n++) {

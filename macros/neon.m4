@@ -1038,9 +1038,6 @@ AC_ARG_WITH(ssl,
             AS_HELP_STRING([--with-ssl=openssl|gnutls],
                            [enable SSL support (default OpenSSL)]))
 
-AC_ARG_WITH(egd,
-[[  --with-egd[=PATH]       enable EGD support [using EGD socket at PATH]]])
-
 AC_ARG_WITH(pakchois,
             AS_HELP_STRING([--without-pakchois],
                            [disable support for PKCS#11 using pakchois]))
@@ -1058,7 +1055,7 @@ yes|openssl)
     [# Either OpenSSL library may require -ldl if built with dynamic engine support
      NE_SEARCH_LIBS(RSA_new, crypto, -ldl)
      NE_SEARCH_LIBS(SSL_library_init, ssl, -ldl)
-     NE_SSL_VERSION="(0.9.7 or later)"])
+     NE_SSL_VERSION="(1.0.2 or later)"])
 
    AC_CHECK_HEADERS(openssl/ssl.h openssl/opensslv.h,,
    [AC_MSG_ERROR([OpenSSL headers not found, cannot enable SSL support])])
@@ -1068,44 +1065,13 @@ yes|openssl)
       AC_MSG_ERROR([OpenSSL 1.0.2 or later is required])
    fi
 
-   NE_CHECK_OPENSSLVER(ne_cv_lib_ssl097, 0.9.7, 0x00907000L)
-   NE_CHECK_OPENSSLVER(ne_cv_lib_ssl110, 1.1.0, 0x10100000L)
-   NE_CHECK_FUNCS(SSL_CIPHER_standard_name ASN1_TIME_to_tm)
-   if test "$ne_cv_lib_ssl110" = "yes"; then
-      NE_ENABLE_SUPPORT(SSL, [SSL support enabled, using OpenSSL $NE_SSL_VERSION])
-      AC_DEFINE(HAVE_OPENSSL11, 1, [Enable OpenSSL 1.1 support])
-   elif test "$ne_cv_lib_ssl097" = "yes"; then
-      # Enable EGD support if using 0.9.7 or newer
-      AC_MSG_NOTICE([OpenSSL >= 0.9.7; EGD support not needed in neon])
-      NE_ENABLE_SUPPORT(SSL, [SSL support enabled, using OpenSSL $NE_SSL_VERSION])
-      NE_CHECK_FUNCS(CRYPTO_set_idptr_callback SSL_SESSION_cmp)
-   else
-      # Fail if OpenSSL is older than 0.9.6
-      NE_CHECK_OPENSSLVER(ne_cv_lib_ssl096, 0.9.6, 0x00906000L)
-      if test "$ne_cv_lib_ssl096" != "yes"; then
-         AC_MSG_ERROR([OpenSSL 0.9.6 or later is required])
-      fi
-      NE_ENABLE_SUPPORT(SSL, [SSL support enabled, using OpenSSL (0.9.6 or later)])
+   NE_ENABLE_SUPPORT(SSL, [SSL support enabled, using OpenSSL $NE_SSL_VERSION])
 
-      case "$with_egd" in
-      yes|no) ne_cv_lib_sslegd=$with_egd ;;
-      /*) ne_cv_lib_sslegd=yes
-          AC_DEFINE_UNQUOTED([EGD_PATH], "$with_egd", 
-			     [Define to specific EGD socket path]) ;;
-      *) # Guess whether EGD support is needed
-         AC_CACHE_CHECK([whether to enable EGD support], [ne_cv_lib_sslegd],
-	 [if test -r /dev/random || test -r /dev/urandom; then
-	    ne_cv_lib_sslegd=no
-	  else
-	    ne_cv_lib_sslegd=yes
-	  fi])
-	 ;;
-      esac
-      if test "$ne_cv_lib_sslegd" = "yes"; then
-        AC_MSG_NOTICE([EGD support enabled for seeding OpenSSL PRNG])
-        AC_DEFINE([ENABLE_EGD], 1, [Define if EGD should be supported])
-      fi
+   NE_CHECK_OPENSSLVER(ne_cv_lib_ssl110, 1.1.0, 0x10100000L)
+   if test "$ne_cv_lib_ssl110" = "yes"; then
+      AC_DEFINE(HAVE_OPENSSL11, 1, [Enable OpenSSL 1.1 support])
    fi
+   NE_CHECK_FUNCS(SSL_CIPHER_standard_name ASN1_TIME_to_tm)
 
    AC_DEFINE([HAVE_OPENSSL], 1, [Define if OpenSSL support is enabled])
    NEON_EXTRAOBJS="$NEON_EXTRAOBJS ne_openssl"
@@ -1203,7 +1169,7 @@ posixX*|yesX*)
   ;;
 esac
 
-case ${with_pakchois}X${ac_cv_func_gnutls_privkey_import_ext}Y${ne_cv_lib_ssl097} in
+case ${with_pakchois}X${ac_cv_func_gnutls_privkey_import_ext}Y${ne_cv_lib_ssl102} in
 noX*Y*) ;;
 *X*Yyes|*XyesY*)
     # PKCS#11... ho!
