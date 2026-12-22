@@ -134,6 +134,7 @@ static int init_ssl(void)
 
     ne_ssl_context_trustcert(client_ctx, cert);
     ne_ssl_context_trustcert(client_ctx_tls12, cert);
+    ne_ssl_cert_free(cert);
 
     return OK;
 }
