@@ -50,6 +50,18 @@
 #include "tests.h"
 #include "child.h"
 
+/* Define TEST_ASAN if built with AddressSanitizer, and on_exit() is
+ * available. */
+#ifdef __GLIBC__
+#if defined(__SANITIZE_ADDRESS__)
+#define TEST_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define TEST_ASAN 1
+#endif
+#endif
+#endif
+
 char test_context[BUFSIZ];
 int have_context = 0;
 
@@ -156,8 +168,23 @@ static void parent_segv(int signo)
     minisleep();
 }
 
+#ifdef TEST_ASAN
+/* Exit handler for child processes, which skips the leak check run at
+ * exit: a child does not free the memory it inherits from the parent,
+ * so only the check in the parent process is useful. */
+static void child_exit(int status, void *userdata)
+{
+    fflush(NULL);
+    _exit(status);
+}
+#endif
+
 void in_child(void)
 {
+#ifdef TEST_ASAN
+    on_exit(child_exit, NULL);
+#endif
+
     if (child_debug) {
         ne_debug_init(child_debug, TEST_DEBUG);
         NE_DEBUG(TEST_DEBUG, "**** Child forked for test %s ****\n", test_name);
