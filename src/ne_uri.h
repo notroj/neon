@@ -72,7 +72,8 @@ char *ne_path_parent(const char *path)
 int ne_path_compare(const char *p1, const char *p2)
     ne_attribute((nonnull));
 
-/* Returns non-zero if child is a child of parent. */
+/* Returns non-zero if child is a child of parent.  Only complete path
+ * segments are matched: "/a/b" is a child of "/a", "/ab" is not. */
 int ne_path_childof(const char *parent, const char *child)
     ne_attribute((nonnull));
 
