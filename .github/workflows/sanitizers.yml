@@ -1,0 +1,63 @@
+name: Sanitizers
+
+on:
+  push:
+    branches:
+    - master
+    - '*.x'
+    paths-ignore:
+    - 'doc/**'
+    - NEWS
+    - '**/*.md'
+  pull_request:
+    branches:
+    - master
+    - '*.x'
+    paths-ignore:
+    - 'doc/**'
+    - NEWS
+    - '**/*.md'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The SSL and XML backends don't interact, so two jobs are enough to
+  # cover each backend, and each compiler, once.
+  sanitizers:
+    name: ASan+UBSan (${{ matrix.cc }}, ${{ matrix.conf-ssl }}, ${{ matrix.conf-xml }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cc: gcc
+            conf-ssl: --with-ssl=openssl
+            conf-xml: --with-expat
+            packages: libexpat1-dev libssl-dev
+          - cc: clang
+            conf-ssl: --with-ssl=gnutls
+            conf-xml: --with-libxml2
+            packages: clang libclang-rt-dev libgnutls28-dev libxml2-dev
+    env:
+      SANITIZE: -fsanitize=address,undefined
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+    - uses: actions/checkout@v7
+    # SoftHSM is not installed, so the PKCS#11 tests are skipped: PKCS#11
+    # modules are loaded using RTLD_DEEPBIND, which ASan rejects.
+    - run: sudo apt-get update && sudo apt-get -y install libkrb5-dev libntlm0-dev
+                                                          ${{ matrix.packages }}
+    - run: ./autogen.sh
+    # -Werror is not used since the sanitizers trigger spurious
+    # compiler warnings.
+    - run: ./configure ${{ matrix.conf-ssl }} ${{ matrix.conf-xml }}
+                       --enable-shared --enable-debug --enable-warnings
+                       --with-gssapi --with-libntlm CC=${{ matrix.cc }}
+                       CFLAGS="-g -O1 -fno-omit-frame-pointer $SANITIZE -fno-sanitize-recover=undefined"
+                       LDFLAGS="$SANITIZE"
+    - run: make -j`nproc`
+    - run: make -j`nproc` check TEST_QUIET=0 TEST_COLOUR=1 TEST_CONNECT_TIMEOUT=192.0.2.1
+    - if: failure()
+      run: if test -f test/debug.log; then cat test/debug.log; fi
