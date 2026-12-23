@@ -116,3 +116,47 @@ jobs:
         run: if test -f test/debug.log; then cat test/debug.log; fi
       - if: failure()
         run: dnf install -y gdb && sh test/ci-backtrace.sh
+
+  # Build the sitecopy master branch against this neon, installed as a
+  # shared library, and run the sitecopy tests, which use FTP over TLS
+  # and WebDAV servers run in containers.
+  sitecopy:
+    runs-on: ubuntu-latest
+    env:
+      # Log each run of sitecopy by the tests, kept as an artifact on failure.
+      SITECOPY_DEBUG: ftp,socket,ssl
+      SITECOPY_TEST_LOG: /tmp/sitecopy-tests.log
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/checkout@v7
+      with:
+        repository: notroj/sitecopy
+        ref: master
+        path: sitecopy
+        # sitecopy's autogen.sh uses the macros from its neon submodule.
+        submodules: true
+    - run: git -C sitecopy log -1 --format='%H %s'
+    - run: sudo apt-get update && sudo apt-get -y install autopoint gettext python3-pytest
+    - run: ./autogen.sh
+    - run: ./configure --prefix=/usr/local --enable-shared --with-ssl=openssl
+                       --with-expat --enable-warnings=error
+    - run: make -j`nproc`
+    # The documentation is not built here, so "make install" would fail.
+    - run: sudo make install-lib install-headers install-config && sudo ldconfig
+    - run: ./autogen.sh
+      working-directory: sitecopy
+    - run: ./configure --with-neon=/usr/local --enable-warnings
+      working-directory: sitecopy
+    - run: make -j`nproc`
+      working-directory: sitecopy
+    # Check that the neon just installed is used.
+    - run: ldd ./sitecopy | grep /usr/local/lib/libneon && ./sitecopy --version
+      working-directory: sitecopy
+    - run: make check
+      working-directory: sitecopy
+    - if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: sitecopy-test-log
+        path: /tmp/sitecopy-tests.log
+        if-no-files-found: ignore
