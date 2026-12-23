@@ -1787,6 +1787,100 @@ static int context_untrusted(void)
 
     return OK;
 }
+
+/* Make several connections using 'ctx', which must each give the
+ * verification failures 'expected' for the server certificate, given
+ * the server hostname.  If 'sessid' is non-zero, the session ID must
+ * also be the same for each connection. */
+static int reuse_session(ne_ssl_context *ctx, const char *hostname,
+                         int expected, int sessid)
+{
+    struct serve_pair pair = { serve_close, NULL };
+    unsigned char first[128], id[128];
+    size_t firstlen = 0;
+    unsigned int port;
+    int n;
+
+    CALL(new_spawn_server(3, wrap_serve, &pair, &port));
+
+    for (n = 0; n < 3; n++) {
+        ne_ssl_certificate *cert;
+        ne_socket *sock;
+        size_t len = sizeof id;
+        int ret, failures = 0;
+
+        CALL(do_connect(&sock, localhost, port));
+        ONV(ne_sock_handshake(sock, ctx, hostname, 0),
+            ("handshake %d failed: %s", n, ne_sock_error(sock)));
+
+        cert = ne_sock_getcert(sock, ctx);
+        ONV(cert == NULL, ("no certificate for connection %d", n));
+        ret = ne_ssl_check_certificate(ctx, sock, hostname, NULL, cert, 0,
+                                       &failures);
+        ne_ssl_cert_free(cert);
+        ONV(failures != expected || (ret != 0) != (expected != 0),
+            ("connection %d: got %d with failures %d, expected failures %d",
+             n, ret, failures, expected));
+
+        if (sessid) {
+            ONV(ne_sock_sessid(sock, id, &len),
+                ("no session ID for connection %d", n));
+            if (n == 0) {
+                memcpy(first, id, len);
+                firstlen = len;
+            }
+            else {
+                ONV(len != firstlen || memcmp(first, id, len),
+                    ("session not reused for connection %d", n));
+            }
+        }
+
+        /* Read until closure, so that any TLSv1.3 session ticket is
+         * processed. */
+        ONV(ne_sock_read(sock, buffer, 1) != NE_SOCK_CLOSED,
+            ("expected closure for connection %d", n));
+        ne_sock_close(sock);
+    }
+
+    return await_server();
+}
+
+static int session_reuse(void)
+{
+    return reuse_session(client_ctx_tls12, "localhost", 0, 1);
+}
+
+static int session_reuse_mismatch(void)
+{
+    return reuse_session(client_ctx_tls12, "www.example.com",
+                         NE_SSL_IDMISMATCH, 1);
+}
+
+/* As above, with a new context which does not trust the CA. */
+static int reuse_untrusted(enum ne_ssl_protocol proto, int sessid)
+{
+    ne_ssl_context *ctx = ne_ssl_context_create(NE_SSL_CTX_CLIENT);
+
+    ONN("SSL_CTX_new failed for notrust client", ctx == NULL);
+    ne_ssl_context_set_versions(ctx, NE_SSL_PROTO_UNSPEC, proto);
+
+    CALL(reuse_session(ctx, "localhost", NE_SSL_UNTRUSTED, sessid));
+
+    ne_ssl_context_destroy(ctx);
+    return OK;
+}
+
+static int session_reuse_untrusted(void)
+{
+    return reuse_untrusted(NE_SSL_PROTO_TLS_1_2, 1);
+}
+
+/* The session ID can differ for a resumed TLSv1.3 session, so only
+ * the verification failures are checked. */
+static int session_reuse_untrusted_any(void)
+{
+    return reuse_untrusted(NE_SSL_PROTO_UNSPEC, 0);
+}
 #endif
 
 static int error(void)
@@ -1985,6 +2079,10 @@ ne_test tests[] = {
 #ifdef SOCKET_SSL
     T(proto_tls12),
     T(context_untrusted),
+    T(session_reuse),
+    T(session_reuse_mismatch),
+    T(session_reuse_untrusted),
+    T(session_reuse_untrusted_any),
 #endif
     T(line_simple),
     T(line_closure),

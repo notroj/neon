@@ -39,6 +39,7 @@
 struct ne_ssl_context_s {
     SSL_CTX *ctx;
     SSL_SESSION *sess;
+    int sess_failures; /* verification failures for sess */
     const char *hostname; /* for SNI */
     ne_ssl_client_cert *client_cert;
     ne_ssl_ccprovide_fn provider;
@@ -48,6 +49,7 @@ struct ne_ssl_context_s {
 typedef struct ne_ssl_socket_s {
     SSL *ssl;
     int failures;
+    int sess_failures; /* failures for the session offered, if any */
     /* set to non-zero if a client cert was requested during initial
      * handshake, but none could be provided. */
     int cc_requested;

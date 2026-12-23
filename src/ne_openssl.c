@@ -545,8 +545,6 @@ static int new_ssl_session(SSL *ssl, SSL_SESSION *sslsess)
     ne_ssl_context *sctx = SSL_CTX_get_app_data(sslctx);
     ne_ssl_socket *sslsock = SSL_get_app_data(ssl);
 
-    if (sslsock->failures) return 0;
-
     if (sctx->sess)
         SSL_SESSION_free(sctx->sess);
 
@@ -554,6 +552,11 @@ static int new_ssl_session(SSL *ssl, SSL_SESSION *sslsess)
              SSL_SESSION_is_resumable(sslsess) ? "resumable" : "not resumable");
 
     sctx->sess = sslsess;
+    /* Store the verification failures along with the session, for use
+     * by any connection which resumes it. */
+    sctx->sess_failures = sslsock->failures;
+    if (SSL_session_reused(ssl))
+        sctx->sess_failures |= sslsock->sess_failures;
     return 1;
 }
 
