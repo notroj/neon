@@ -2086,6 +2086,7 @@ int ne_sock_handshake(ne_socket *sock, ne_ssl_context *ctx,
 
     if (ctx->sess) {
         ret = SSL_set_session(ssl, ctx->sess);
+        sock->ssl.sess_failures = ctx->sess_failures;
         NE_DEBUG(NE_DBG_SSL, "sslsess: Using cached session: set_session = %d.\n", ret);
     }
 
@@ -2096,6 +2097,10 @@ int ne_sock_handshake(ne_socket *sock, ne_ssl_context *ctx,
 	sock_ssl(sock) = NULL;
 	return NE_SOCK_ERROR;
     }
+
+    /* Use the verification failures stored with a resumed session. */
+    if (SSL_session_reused(ssl))
+        sock->ssl.failures |= sock->ssl.sess_failures;
 #elif defined(HAVE_GNUTLS)
     sock->ssl.context = ctx;
 

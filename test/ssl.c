@@ -1046,6 +1046,34 @@ static int session_cache(void)
     return destroy_and_wait(sess);
 }
 
+/* Test that the session is cached if the verify callback accepts a
+ * certificate which is not trusted. */
+static int session_cache_accepted(void)
+{
+    struct ssl_server_args args = {0};
+    ne_session *sess;
+    int count = 0;
+
+    args.cert = SERVER_CERT;
+    args.cache = 1;
+
+    CALL(multi_ssl_session(2, &sess, &args));
+
+    /* As for session_cache. */
+    ne_ssl_set_protovers(sess, NE_SSL_PROTO_UNSPEC,
+                         NE_SSL_PROTO_TLS_1_2);
+
+    ne_ssl_set_verify(sess, count_vfy, &count);
+
+    ONREQ(any_request(sess, "/req1"));
+    ONREQ(any_request(sess, "/req2"));
+
+    ONV(count != 1,
+        ("verify callback called %d times, expected 1", count));
+
+    return destroy_and_wait(sess);
+}
+
 /* Callback for client_cert_provider; takes a c. cert as userdata and
  * registers it. */
 static void ccert_provider(void *userdata, ne_session *sess,
@@ -2424,6 +2452,7 @@ ne_test tests[] = {
 #endif
 
     T(session_cache),
+    T(session_cache_accepted),
 
     T(fail_tunnel),
     T(proxy_tunnel),
